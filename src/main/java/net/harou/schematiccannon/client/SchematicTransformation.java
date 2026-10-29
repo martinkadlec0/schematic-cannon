@@ -6,8 +6,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 
 import net.harou.schematiccannon.ModConfig;
+import net.harou.schematiccannon.schematic.SchematicPlacement;
 import net.harou.schematiccannon.util.LerpedFloat;
-import net.harou.schematiccannon.util.LerpedFloat.Chaser;
 import net.minecraft.util.Mth;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -44,17 +44,14 @@ public class SchematicTransformation {
 	public void init(BlockPos anchor, StructurePlaceSettings settings, AABB bounds) {
 		int leftRight = settings.getMirror() == Mirror.LEFT_RIGHT ? -1 : 1;
 		int frontBack = settings.getMirror() == Mirror.FRONT_BACK ? -1 : 1;
-		getScaleFB().chase(0, 0.45f, Chaser.EXP)
-			.startWithValue(frontBack);
-		getScaleLR().chase(0, 0.45f, Chaser.EXP)
-			.startWithValue(leftRight);
+		getScaleFB().startWithValue(frontBack);
+		getScaleLR().startWithValue(leftRight);
 		xOrigin = bounds.getXsize() / 2f;
 		zOrigin = bounds.getZsize() / 2f;
 
 		int r = -(settings.getRotation()
 			.ordinal() * 90);
-		rotation.chase(0, 0.45f, Chaser.EXP)
-			.startWithValue(r);
+		rotation.startWithValue(r);
 
 		target = fromAnchor(anchor);
 		chasingPos = Vec3.atLowerCornerOf(target);
@@ -62,13 +59,18 @@ public class SchematicTransformation {
 	}
 
 	public void applyTransformations(PoseStack ms, Vec3 camera, float pt) {
-		// Translation
 		Vec3 translation = prevChasingPos.lerp(chasingPos, pt)
 			.subtract(camera);
 		ms.translate(translation.x, translation.y, translation.z);
-		Vec3 rotationOffset = getRotationOffset(true);
+		applyTurn(ms, pt);
+	}
 
-		// Rotation & Mirror
+	/**
+	 * Turns and flips the pose around the schematic's middle, as far as the animations are. Both mirrors are drawn as a
+	 * half turn.
+	 */
+	public void applyTurn(PoseStack ms, float pt) {
+		Vec3 rotationOffset = getRotationOffset(true);
 		float fb = getScaleFB().getValue(pt);
 		float lr = getScaleLR().getValue(pt);
 		float rot = rotation.getValue(pt) + ((fb < 0 && lr < 0) ? 180 : 0);
@@ -95,15 +97,18 @@ public class SchematicTransformation {
 		return rotationOffset;
 	}
 
-	public Vec3 toLocalSpace(Vec3 vec, float pt) {
+	/**
+	 * Maps a position in the world to the schematic's coordinates, where the schematic is as of this tick.
+	 */
+	public Vec3 toLocalSpace(Vec3 vec) {
 		Vec3 rotationOffset = getRotationOffset(true);
 		// Inverse of applyTransformations: both mirrors are drawn as a 180 degree turn
-		float fb = getScaleFB().getValue(pt);
-		float lr = getScaleLR().getValue(pt);
+		float fb = getScaleFB().getValue(1);
+		float lr = getScaleLR().getValue(1);
 		boolean bothMirrored = fb < 0 && lr < 0;
-		float rot = rotation.getValue(pt) + (bothMirrored ? 180 : 0);
+		float rot = rotation.getValue(1) + (bothMirrored ? 180 : 0);
 
-		vec = vec.subtract(prevChasingPos.lerp(chasingPos, pt));
+		vec = vec.subtract(chasingPos);
 		vec = vec.subtract(xOrigin + rotationOffset.x, 0, zOrigin + rotationOffset.z);
 		vec = vec.yRot(-rot * Mth.DEG_TO_RAD);
 		vec = vec.add(rotationOffset.x, 0, rotationOffset.z);
@@ -113,9 +118,13 @@ public class SchematicTransformation {
 		return vec;
 	}
 
-	public StructurePlaceSettings toSettings() {
-		StructurePlaceSettings settings = new StructurePlaceSettings();
+	/** Where the schematic is shown, and turned and mirrored how */
+	public SchematicPlacement getPlacement() {
+		return placementAt(getAnchor());
+	}
 
+	/** The placement with the shown rotation and mirror at another anchor */
+	public SchematicPlacement placementAt(BlockPos anchor) {
 		int i = getRotationTarget();
 
 		boolean mirrorlr = getScaleLR().getChaseTarget() < 0;
@@ -135,13 +144,8 @@ public class SchematicTransformation {
 		default -> Rotation.NONE;
 		};
 
-		settings.setRotation(rotation);
-		if (mirrorfb)
-			settings.setMirror(Mirror.FRONT_BACK);
-		if (mirrorlr)
-			settings.setMirror(Mirror.LEFT_RIGHT);
-
-		return settings;
+		Mirror mirror = mirrorlr ? Mirror.LEFT_RIGHT : mirrorfb ? Mirror.FRONT_BACK : Mirror.NONE;
+		return new SchematicPlacement(anchor, rotation, mirror);
 	}
 
 	/**
@@ -165,6 +169,13 @@ public class SchematicTransformation {
 	}
 
 	public BlockPos getAnchor() {
+		return target.offset(anchorOffset());
+	}
+
+	/**
+	 * Where the schematic's first block ends up once it is turned and mirrored, relative to the target.
+	 */
+	private BlockPos anchorOffset() {
 		Vec3 vec = Vec3.ZERO.add(.5, 0, .5);
 		Vec3 rotationOffset = getRotationOffset(isBothMirrored());
 		vec = vec.subtract(xOrigin, 0, zOrigin);
@@ -172,19 +183,18 @@ public class SchematicTransformation {
 		vec = vec.multiply(getScaleFB().getChaseTarget(), 1, getScaleLR().getChaseTarget());
 		vec = rotateY(vec, getRotationTarget());
 		vec = vec.add(xOrigin, 0, zOrigin);
-		vec = vec.add(target.getX(), target.getY(), target.getZ());
 		return BlockPos.containing(vec.x, vec.y, vec.z);
 	}
 
+	/**
+	 * The anchor the schematic would get if it was moved to the given target, see {@link #moveTo}.
+	 */
+	public BlockPos anchorFor(BlockPos target) {
+		return getAnchor().offset(target.subtract(this.target));
+	}
+
 	public BlockPos fromAnchor(BlockPos pos) {
-		Vec3 vec = Vec3.ZERO.add(.5, 0, .5);
-		Vec3 rotationOffset = getRotationOffset(isBothMirrored());
-		vec = vec.subtract(xOrigin, 0, zOrigin);
-		vec = vec.subtract(rotationOffset.x, 0, rotationOffset.z);
-		vec = vec.multiply(getScaleFB().getChaseTarget(), 1, getScaleLR().getChaseTarget());
-		vec = rotateY(vec, getRotationTarget());
-		vec = vec.add(xOrigin, 0, zOrigin);
-		return pos.subtract(BlockPos.containing(vec.x, vec.y, vec.z));
+		return pos.subtract(anchorOffset());
 	}
 
 	/**
@@ -198,10 +208,6 @@ public class SchematicTransformation {
 		if (axis == Direction.Axis.Z)
 			return (int) getScaleLR().getChaseTarget();
 		return (int) getScaleFB().getChaseTarget();
-	}
-
-	public float getCurrentRotation(float pt) {
-		return rotation.getValue(pt);
 	}
 
 	public void tick() {

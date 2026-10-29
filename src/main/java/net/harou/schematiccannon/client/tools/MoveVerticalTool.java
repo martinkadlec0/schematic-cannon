@@ -1,7 +1,12 @@
 package net.harou.schematiccannon.client.tools;
 
+import net.harou.schematiccannon.client.gui.Icons;
 
-public class MoveVerticalTool extends SchematicToolBase {
+public class MoveVerticalTool extends BuiltInTool {
+
+	public MoveVerticalTool() {
+		super("move_y", Icons.I_TOOL_MOVE_Y);
+	}
 
 	@Override
 	public boolean handleMouseWheel(int delta) {

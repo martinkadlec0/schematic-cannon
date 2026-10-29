@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -19,7 +18,6 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.Holder;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.particles.ExplosionParticleInfo;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.registries.Registries;
@@ -54,7 +52,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkSource;
+import net.minecraft.world.level.entity.EntityLookup;
+import net.minecraft.world.level.entity.EntitySectionStorage;
 import net.minecraft.world.level.entity.LevelEntityGetter;
+import net.minecraft.world.level.entity.LevelEntityGetterAdapter;
+import net.minecraft.world.level.entity.Visibility;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.lighting.LevelLightEngine;
@@ -77,11 +79,12 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 
 	protected final Level level;
 	protected final ChunkSource chunkSource;
-	protected final LevelEntityGetter<Entity> entityGetter = new EmptyLevelEntityGetter<>();
+	/** Finds nothing: the entities of the schematic are kept in {@link #entities} */
+	protected final LevelEntityGetter<Entity> entityGetter = new LevelEntityGetterAdapter<>(new EntityLookup<>(),
+		new EntitySectionStorage<>(Entity.class, section -> Visibility.HIDDEN));
 
 	protected Map<BlockPos, BlockState> blocks;
 	protected Map<BlockPos, BlockEntity> blockEntities;
-	protected List<BlockEntity> renderedBlockEntities;
 	protected List<Entity> entities;
 	protected BoundingBox bounds;
 
@@ -104,7 +107,6 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 		this.bounds = new BoundingBox(BlockPos.ZERO);
 		this.anchor = anchor;
 		this.entities = new ArrayList<>();
-		this.renderedBlockEntities = new ArrayList<>();
 	}
 
 	public Set<BlockPos> getAllPositions() {
@@ -123,8 +125,8 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 		this.bounds = bounds;
 	}
 
-	public Iterable<BlockEntity> getRenderedBlockEntities() {
-		return renderedBlockEntities;
+	public Collection<BlockEntity> getRenderedBlockEntities() {
+		return blockEntities.values();
 	}
 
 	private static final List<String> OPERATOR_ENTITY_FLAGS =
@@ -152,7 +154,7 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 			removeOperatorFlags(entityIn);
 		if (entityIn instanceof ItemFrame itemFrame) {
 			ItemStack item = itemFrame.getItem();
-			ItemStack safeItem = NBTProcessors.withUnsafeComponentsDiscarded(item);
+			ItemStack safeItem = NBTProcessors.asPrinted(item);
 			if (safeItem != item) {
 				boolean silent = itemFrame.isSilent();
 				itemFrame.setSilent(true);
@@ -163,7 +165,7 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 		if (entityIn instanceof ArmorStand armorStand)
 			for (EquipmentSlot equipmentSlot : EquipmentSlot.values())
 				armorStand.setItemSlot(equipmentSlot,
-					NBTProcessors.withUnsafeComponentsDiscarded(armorStand.getItemBySlot(equipmentSlot)));
+					NBTProcessors.asPrinted(armorStand.getItemBySlot(equipmentSlot)));
 
 		return entities.add(entityIn);
 	}
@@ -184,7 +186,6 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 				if (blockEntity != null) {
 					blockEntity.setLevel(this);
 					blockEntities.put(pos, blockEntity);
-					renderedBlockEntities.add(blockEntity);
 				}
 				return blockEntity;
 			} catch (Exception e) {
@@ -211,11 +212,6 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 	}
 
 	@Override
-	public boolean isStateAtPosition(BlockPos pos, Predicate<BlockState> predicate) {
-		return predicate.test(getBlockState(pos));
-	}
-
-	@Override
 	public boolean destroyBlock(BlockPos pos, boolean dropBlock) {
 		return setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
 	}
@@ -225,31 +221,26 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 		return setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
 	}
 
+	// BlockEntity#setBlockState has no replacement; vanilla calls it the same way when a block changes its state
+	@SuppressWarnings("deprecation")
 	@Override
 	public boolean setBlock(BlockPos pos, BlockState state, int flags) {
 		// Blocks are stored relative to the anchor, block entities by their world position
 		BlockPos globalPos = pos.immutable();
 		BlockPos localPos = globalPos.subtract(anchor);
-		bounds = encapsulate(bounds, localPos);
+		bounds = BoundingBox.encapsulating(bounds, new BoundingBox(localPos));
 		blocks.put(localPos, state);
 
 		BlockEntity blockEntity = blockEntities.get(globalPos);
 		if (blockEntity != null && !blockEntity.getType()
-			.isValid(state)) {
+			.isValid(state))
 			blockEntities.remove(globalPos);
-			renderedBlockEntities.remove(blockEntity);
-		} else if (blockEntity != null)
+		else if (blockEntity != null)
 			blockEntity.setBlockState(state);
 
 		// Creates the block entity for the new state if needed
 		getBlockEntity(globalPos);
 		return true;
-	}
-
-	public static BoundingBox encapsulate(BoundingBox bb, BlockPos pos) {
-		return new BoundingBox(Math.min(bb.minX(), pos.getX()), Math.min(bb.minY(), pos.getY()),
-			Math.min(bb.minZ(), pos.getZ()), Math.max(bb.maxX(), pos.getX()), Math.max(bb.maxY(), pos.getY()),
-			Math.max(bb.maxZ(), pos.getZ()));
 	}
 
 	@Override
@@ -272,11 +263,6 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 	@Override
 	public ClockManager clockManager() {
 		return level.clockManager();
-	}
-
-	@Override
-	public int getSkyDarken() {
-		return 0;
 	}
 
 	@Override
@@ -374,11 +360,6 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 	}
 
 	@Override
-	public RegistryAccess registryAccess() {
-		return level.registryAccess();
-	}
-
-	@Override
 	public FeatureFlagSet enabledFeatures() {
 		return level.enabledFeatures();
 	}
@@ -442,6 +423,5 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 	@Override
 	public void gameEvent(Holder<GameEvent> gameEvent, Vec3 pos, GameEvent.Context context) {
 	}
-
 
 }

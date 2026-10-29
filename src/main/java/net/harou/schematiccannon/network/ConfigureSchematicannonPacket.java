@@ -3,6 +3,7 @@ package net.harou.schematiccannon.network;
 import io.netty.buffer.ByteBuf;
 import net.harou.schematiccannon.SchematicCannon;
 import net.harou.schematiccannon.cannon.SchematicannonBlockEntity;
+import net.harou.schematiccannon.cannon.SchematicannonBlockEntity.ReplaceMode;
 import net.harou.schematiccannon.cannon.SchematicannonBlockEntity.State;
 import net.harou.schematiccannon.cannon.SchematicannonMenu;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -27,25 +28,20 @@ public record ConfigureSchematicannonPacket(Option option, boolean set) implemen
 			return;
 
 		SchematicannonBlockEntity be = menu.contentHolder;
+		// Without a loaded schematic there is nothing to start or stop, and nothing would end the state again: the cannon
+		// would show "running" for a schematic it doesn't load, e.g. one whose placement was refused
+		if ((option == Option.PLAY || option == Option.PAUSE || option == Option.STOP) && !be.printer.isLoaded())
+			return;
 		switch (option) {
-		case DONT_REPLACE, REPLACE_ANY, REPLACE_EMPTY, REPLACE_SOLID -> be.replaceMode = option.ordinal();
-		case SKIP_MISSING -> be.skipMissing = set;
-		case SKIP_BLOCK_ENTITIES -> be.replaceBlockEntities = set;
-		case PLAY -> {
-			be.autoPaused = false;
-			be.state = State.RUNNING;
-			be.statusMsg = "running";
-		}
-		case PAUSE -> {
-			be.autoPaused = false;
-			be.state = State.PAUSED;
-			be.statusMsg = "paused";
-		}
-		case STOP -> {
-			be.autoPaused = false;
-			be.state = State.STOPPED;
-			be.statusMsg = "stopped";
-		}
+		case DONT_REPLACE -> be.options = be.options.withReplaceMode(ReplaceMode.DONT_REPLACE);
+		case REPLACE_SOLID -> be.options = be.options.withReplaceMode(ReplaceMode.REPLACE_SOLID);
+		case REPLACE_ANY -> be.options = be.options.withReplaceMode(ReplaceMode.REPLACE_ANY);
+		case REPLACE_EMPTY -> be.options = be.options.withReplaceMode(ReplaceMode.REPLACE_EMPTY);
+		case SKIP_MISSING -> be.options = be.options.withSkipMissing(set);
+		case SKIP_BLOCK_ENTITIES -> be.options = be.options.withReplaceBlockEntities(set);
+		case PLAY -> be.setState(State.RUNNING, "running");
+		case PAUSE -> be.setState(State.PAUSED, "paused");
+		case STOP -> be.setState(State.STOPPED, "stopped");
 		}
 
 		be.sendUpdate = true;

@@ -5,7 +5,7 @@ Standalone Fabric mod containing only the schematic feature set of Create: schem
 ## Code layout (`net.harou.schematiccannon`)
 - root: `SchematicCannon` (main entrypoint), `ModConfig`
 - `registry/`: blocks, items, block entities, menus, data components
-- `schematic/`: schematic item, export, printer, processor, item requirements, server upload handling; `level/`: `SchematicLevel` (detached level the template is placed into)
+- `schematic/`: schematic item, export, printer, item requirements, server upload handling; `level/`: `SchematicLevel` (detached level the template is placed into); `source/`: `SchematicSource` (where a schematic item's template comes from)
 - `cannon/`, `table/`: blocks, block entities, menus, launched items, material checklist
 - `network/`: packets (`ServerboundPacket` + `ModPackets`)
 - `foundation/`: `SyncedBlockEntity`, `BlockEntityMenu`, `FilteredSlot`, `MenuOpenData`

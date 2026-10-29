@@ -20,7 +20,7 @@ public class Lang {
 	public static List<Component> translatedOptions(String prefix, String... keys) {
 		List<Component> result = new ArrayList<>(keys.length);
 		for (String key : keys)
-			result.add(translate((prefix != null ? prefix + "." : "") + key));
+			result.add(translate(prefix + "." + key));
 		return result;
 	}
 

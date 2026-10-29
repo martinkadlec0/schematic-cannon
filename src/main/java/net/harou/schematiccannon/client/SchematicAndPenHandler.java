@@ -12,6 +12,7 @@ import net.harou.schematiccannon.network.InstantSchematicPacket;
 import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.schematic.SchematicExport;
 import net.harou.schematiccannon.schematic.SchematicExport.SchematicExportResult;
+import net.harou.schematiccannon.util.BlockHelper;
 import net.harou.schematiccannon.util.Lang;
 import net.harou.schematiccannon.util.RaycastHelper;
 import net.harou.schematiccannon.util.SchematicFiles;
@@ -27,6 +28,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -170,7 +172,7 @@ public class SchematicAndPenHandler {
 
 		selectedFace = null;
 		if (secondPos != null) {
-			AABB bb = new AABB(Vec3.atLowerCornerOf(firstPos), Vec3.atLowerCornerOf(secondPos)).expandTowards(1, 1, 1)
+			AABB bb = AABB.encapsulatingFullBlocks(firstPos, secondPos)
 				.inflate(.45f);
 			Vec3 projectedView = Minecraft.getInstance().gameRenderer.mainCamera()
 				.position();
@@ -193,13 +195,11 @@ public class SchematicAndPenHandler {
 	}
 
 	private AABB getCurrentSelectionBox() {
-		if (secondPos == null) {
-			if (firstPos == null)
-				return selectedPos == null ? null : new AABB(selectedPos);
-			return selectedPos == null ? new AABB(firstPos)
-				: new AABB(Vec3.atLowerCornerOf(firstPos), Vec3.atLowerCornerOf(selectedPos)).expandTowards(1, 1, 1);
-		}
-		return new AABB(Vec3.atLowerCornerOf(firstPos), Vec3.atLowerCornerOf(secondPos)).expandTowards(1, 1, 1);
+		if (secondPos != null)
+			return AABB.encapsulatingFullBlocks(firstPos, secondPos);
+		if (firstPos == null)
+			return selectedPos == null ? null : new AABB(selectedPos);
+		return AABB.encapsulatingFullBlocks(firstPos, selectedPos == null ? firstPos : selectedPos);
 	}
 
 	private boolean isActive() {
@@ -209,9 +209,15 @@ public class SchematicAndPenHandler {
 	}
 
 	public void saveSchematic(String string, boolean convertImmediately) {
-		SchematicExportResult result = SchematicExport.saveSchematic(SchematicFiles.SCHEMATICS_DIR, string, false,
-			Minecraft.getInstance().level, firstPos, secondPos);
 		LocalPlayer player = Minecraft.getInstance().player;
+		// Chunks the client doesn't have would be saved as air; the selection is kept for another try from closer by
+		if (!BlockHelper.isLoaded(player.level(), BoundingBox.fromCorners(firstPos, secondPos))) {
+			Lang.sendStatus(player, Lang.translate("schematicAndPen.not_loaded")
+				.withStyle(ChatFormatting.RED));
+			return;
+		}
+		SchematicExportResult result = SchematicExport.saveSchematic(SchematicFiles.SCHEMATICS_DIR, string, false,
+			player.level(), firstPos, secondPos);
 		if (result == null) {
 			Lang.sendStatus(player, Lang.translate("schematicAndPen.failed")
 				.withStyle(ChatFormatting.RED));

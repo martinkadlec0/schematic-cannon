@@ -6,23 +6,33 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+import net.fabricmc.fabric.api.item.v1.ItemComponentTooltipProviderRegistry;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.harou.schematiccannon.SchematicCannon;
 import net.harou.schematiccannon.client.gui.ItemDescriptions;
+import net.harou.schematiccannon.client.gui.TooltipHelper;
 import net.harou.schematiccannon.client.outline.Outliner;
 import net.harou.schematiccannon.client.render.ModBufferSource;
+import net.harou.schematiccannon.client.render.PreviewRenderTypes;
+import net.harou.schematiccannon.client.render.SchematicMeshRenderer;
 import net.harou.schematiccannon.client.screen.SchematicEditScreen;
 import net.harou.schematiccannon.client.screen.SchematicTableScreen;
 import net.harou.schematiccannon.client.screen.SchematicannonScreen;
 import net.harou.schematiccannon.network.ConfigSyncPacket;
+import net.harou.schematiccannon.network.SchematicCacheResetPacket;
+import net.harou.schematiccannon.network.SchematicDownloadPacket;
+import net.harou.schematiccannon.network.SchematicPlacementPacket;
 import net.harou.schematiccannon.registry.ModBlockEntityTypes;
+import net.harou.schematiccannon.registry.ModDataComponents;
 import net.harou.schematiccannon.registry.ModMenuTypes;
+import net.harou.schematiccannon.schematic.source.SchematicSources;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
@@ -34,13 +44,22 @@ import net.minecraft.world.phys.Vec3;
 public class SchematicCannonClient implements ClientModInitializer {
 
 	public static final ClientSchematicLoader SCHEMATIC_SENDER = new ClientSchematicLoader();
+	public static final ClientSchematicCache SCHEMATIC_CACHE = new ClientSchematicCache();
 	public static final SchematicHandler SCHEMATIC_HANDLER = new SchematicHandler();
 	public static final SchematicAndPenHandler SCHEMATIC_AND_PEN_HANDLER = new SchematicAndPenHandler();
 
 	@Override
 	public void onInitializeClient() {
+		// Have to be registered while the mod is initialized
+		SchematicMeshRenderer.register();
+		PreviewRenderTypes.init();
 		ModKeys.register();
 		ItemDescriptions.register();
+		// Tooltips are built from the components, so the lines hang on the marker every schematic item has; the
+		// schematic's source adds them (see SchematicSource#addToTooltip), wrapped here as tooltips don't wrap long lines
+		ItemComponentTooltipProviderRegistry.addLast(ModDataComponents.SCHEMATIC,
+			marker -> (context, tooltip, flag, components) -> SchematicSources.get(components)
+				.addToTooltip(components, line -> TooltipHelper.wrap(line, tooltip)));
 
 		MenuScreens.register(ModMenuTypes.SCHEMATICANNON, SchematicannonScreen::new);
 		MenuScreens.register(ModMenuTypes.SCHEMATIC_TABLE, SchematicTableScreen::new);
@@ -48,14 +67,24 @@ public class SchematicCannonClient implements ClientModInitializer {
 		ModelLoadingPlugin.register(SchematicannonRenderer::registerModels);
 
 		ClientPlayNetworking.registerGlobalReceiver(ConfigSyncPacket.TYPE, (packet, context) -> packet.apply());
+		ClientPlayNetworking.registerGlobalReceiver(SchematicDownloadPacket.TYPE,
+			(packet, context) -> SCHEMATIC_CACHE.onPart(packet));
+		ClientPlayNetworking.registerGlobalReceiver(SchematicPlacementPacket.TYPE,
+			(packet, context) -> SCHEMATIC_HANDLER.onPlacementChecked(packet.key(), packet.placement(), packet.reason()
+				.orElse(null)));
+		ClientPlayNetworking.registerGlobalReceiver(SchematicCacheResetPacket.TYPE, (packet, context) -> {
+			SCHEMATIC_CACHE.invalidate(packet::matches);
+			// Shown again with the new template on the next tick
+			if (SCHEMATIC_HANDLER.showsSchematic(packet::matches))
+				SCHEMATIC_HANDLER.onLevelChange();
+		});
 
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
-			SCHEMATIC_SENDER.cancelUploads();
-			SCHEMATIC_HANDLER.reset();
-			SCHEMATIC_AND_PEN_HANDLER.reset();
-			Outliner.getInstance()
-				.clear();
-		}));
+		ClientPlayConnectionEvents.DISCONNECT.register(
+			(handler, client) -> client.execute(SchematicCannonClient::resetSession));
+		// A server can send the client back to configuration without a disconnect (e.g. a proxy switching servers): the
+		// world that follows is another one too. Called from the network thread.
+		ClientConfigurationConnectionEvents.START.register(
+			(handler, client) -> client.execute(SchematicCannonClient::resetSession));
 		ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> {
 			SCHEMATIC_HANDLER.onLevelChange();
 			SCHEMATIC_AND_PEN_HANDLER.reset();
@@ -71,10 +100,21 @@ public class SchematicCannonClient implements ClientModInitializer {
 				(ResourceManagerReloadListener) resourceManager -> SCHEMATIC_HANDLER.updateRenderers());
 	}
 
+	/** Drops everything that belongs to the server the client was playing on */
+	private static void resetSession() {
+		SCHEMATIC_SENDER.cancelUploads();
+		SCHEMATIC_CACHE.clear();
+		SCHEMATIC_HANDLER.reset();
+		SCHEMATIC_AND_PEN_HANDLER.reset();
+		Outliner.getInstance()
+			.clear();
+	}
+
 	private static void onTick(Minecraft mc) {
 		if (mc.level == null || mc.player == null)
 			return;
 		SCHEMATIC_SENDER.tick();
+		SCHEMATIC_CACHE.tick();
 		SCHEMATIC_AND_PEN_HANDLER.tick();
 		SCHEMATIC_HANDLER.tick();
 		Outliner.getInstance()
@@ -94,12 +134,10 @@ public class SchematicCannonClient implements ClientModInitializer {
 		Vec3 camera = context.levelState().cameraRenderState.pos;
 		float pt = context.levelState().worldPartialTicks;
 
-		ms.pushPose();
 		SCHEMATIC_HANDLER.renderOverlays(ms, buffer, camera, pt);
 		Outliner.getInstance()
 			.renderOutlines(ms, buffer, camera, pt);
 		buffer.submit(context.submitNodeCollector());
-		ms.popPose();
 	}
 
 	/**

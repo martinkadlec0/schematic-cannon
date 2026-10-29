@@ -1,10 +1,6 @@
 package net.harou.schematiccannon.table;
 
-import java.util.EnumMap;
-import java.util.Map;
-
 import org.jetbrains.annotations.Nullable;
-
 
 import net.harou.schematiccannon.registry.ModBlockEntityTypes;
 import net.minecraft.core.BlockPos;
@@ -35,12 +31,6 @@ public class SchematicTableBlock extends HorizontalDirectionalBlock implements E
 		Shapes.or(box(1, 0, 3, 4, 10, 13), box(12, 0, 3, 15, 10, 13), box(0, 7, 0, 16, 14, 16));
 	private static final VoxelShape SHAPE_EAST_WEST =
 		Shapes.or(box(3, 0, 1, 13, 10, 4), box(3, 0, 12, 13, 10, 15), box(0, 7, 0, 16, 14, 16));
-	private static final Map<Direction, VoxelShape> SHAPES = new EnumMap<>(Direction.class);
-
-	static {
-		for (Direction direction : Direction.Plane.HORIZONTAL)
-			SHAPES.put(direction, direction.getAxis() == Direction.Axis.Z ? SHAPE_NORTH_SOUTH : SHAPE_EAST_WEST);
-	}
 
 	public SchematicTableBlock(Properties properties) {
 		super(properties);
@@ -60,7 +50,8 @@ public class SchematicTableBlock extends HorizontalDirectionalBlock implements E
 
 	@Override
 	protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-		return SHAPES.get(state.getValue(FACING));
+		return state.getValue(FACING)
+			.getAxis() == Direction.Axis.Z ? SHAPE_NORTH_SOUTH : SHAPE_EAST_WEST;
 	}
 
 	@Nullable
@@ -87,7 +78,6 @@ public class SchematicTableBlock extends HorizontalDirectionalBlock implements E
 			player.openMenu(be);
 		return InteractionResult.SUCCESS;
 	}
-
 
 	@Override
 	protected boolean isPathfindable(BlockState state, PathComputationType pathComputationType) {

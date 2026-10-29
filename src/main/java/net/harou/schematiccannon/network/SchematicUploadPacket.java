@@ -37,7 +37,8 @@ public record SchematicUploadPacket(int code, long size, String schematic, byte[
 	@Override
 	public void handle(ServerPlayer player) {
 		if (code == BEGIN) {
-			if (!(player.containerMenu instanceof SchematicTableMenu menu))
+			// Spectators can open the menu, but not use it
+			if (player.isSpectator() || !(player.containerMenu instanceof SchematicTableMenu menu))
 				return;
 			BlockPos pos = menu.contentHolder.getBlockPos();
 			SchematicCannon.SCHEMATIC_RECEIVER.handleNewUpload(player, schematic, size, pos);

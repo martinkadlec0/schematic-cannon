@@ -22,7 +22,7 @@ public record InstantSchematicPacket(String name, BlockPos origin, BlockPos boun
 
 	@Override
 	public void handle(ServerPlayer player) {
-		SchematicCannon.SCHEMATIC_RECEIVER.handleInstantSchematic(player, name, player.level(), origin, bounds);
+		SchematicCannon.SCHEMATIC_RECEIVER.handleInstantSchematic(player, name, origin, bounds);
 	}
 
 	@Override

@@ -58,9 +58,13 @@ public class SchematicExport {
 
 		try {
 			Files.createDirectories(dir);
-			try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file))) {
+			// Written next to it and moved in once complete, so a crash leaves neither half a file nor, when overwriting,
+			// a schematic without the file its items point to
+			Path partFile = SchematicFiles.partFile(file);
+			try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(partFile))) {
 				NbtIo.writeCompressed(data, out);
 			}
+			SchematicFiles.moveIn(partFile, file);
 			return new SchematicExportResult(file, fileName, origin, bounds);
 		} catch (IOException e) {
 			SchematicCannon.LOGGER.error("An error occurred while saving schematic [" + fileName + "]", e);

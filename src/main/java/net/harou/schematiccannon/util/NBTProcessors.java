@@ -11,12 +11,9 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.SignText;
-import net.minecraft.world.level.block.entity.SpawnerBlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Strips block entity / item data that players should not be able to smuggle into the world through schematics.
@@ -26,25 +23,14 @@ public final class NBTProcessors {
 	private NBTProcessors() {
 	}
 
-	@Nullable
-	public static CompoundTag process(BlockState state, BlockEntity blockEntity, @Nullable CompoundTag compound,
-		HolderLookup.Provider registries) {
-		if (compound == null)
-			return null;
-		if (blockEntity instanceof SpawnerBlockEntity)
-			return compound;
-		if (state.is(BlockTags.ALL_SIGNS))
-			return processSign(compound, registries);
-		if (blockEntity.getType().onlyOpCanSetNbt())
-			return null;
-		return compound;
-	}
-
 	/**
-	 * Keeps sign text without click events. Text that can't be decoded is treated as unsafe.
+	 * The data of a sign that is safe to print: a copy that can't run commands with operator permissions. Null if the
+	 * sign is to be printed blank, because its text has click events or can't be decoded.
+	 *
+	 * @param data the saved data of a sign block entity
 	 */
 	@Nullable
-	private static CompoundTag processSign(CompoundTag data, HolderLookup.Provider registries) {
+	public static CompoundTag processSign(CompoundTag data, HolderLookup.Provider registries) {
 		for (String key : List.of("front_text", "back_text")) {
 			if (!data.contains(key))
 				continue;
@@ -69,6 +55,22 @@ public final class NBTProcessors {
 				return true;
 		return component.getStyle()
 			.getClickEvent() != null;
+	}
+
+	/**
+	 * The item the cannon puts into an item frame or onto an armor stand in place of the schematic's item: without its
+	 * unsafe components, see {@link #withUnsafeComponentsDiscarded}. Maps, written books and enchanted books are
+	 * nothing without theirs (a schematic has the number of a map, not what is on it, and in another world that number
+	 * is another map), so their blank item stands in for them: it shows where one belongs, and exists in survival.
+	 */
+	public static ItemStack asPrinted(ItemStack stack) {
+		if (stack.is(Items.FILLED_MAP))
+			return new ItemStack(Items.MAP, stack.getCount());
+		if (stack.is(Items.WRITTEN_BOOK))
+			return new ItemStack(Items.WRITABLE_BOOK, stack.getCount());
+		if (stack.is(Items.ENCHANTED_BOOK))
+			return new ItemStack(Items.BOOK, stack.getCount());
+		return withUnsafeComponentsDiscarded(stack);
 	}
 
 	/**

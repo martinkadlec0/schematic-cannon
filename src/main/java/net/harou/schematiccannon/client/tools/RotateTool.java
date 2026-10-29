@@ -4,6 +4,7 @@ import org.joml.Vector4f;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
+import net.harou.schematiccannon.client.gui.Icons;
 import net.harou.schematiccannon.client.outline.Outline;
 import net.harou.schematiccannon.client.render.ModBufferSource;
 import net.harou.schematiccannon.client.render.ModRenderTypes;
@@ -12,7 +13,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-public class RotateTool extends SchematicToolBase {
+public class RotateTool extends BuiltInTool {
+
+	public RotateTool() {
+		super("rotate", Icons.I_TOOL_ROTATE);
+	}
 
 	@Override
 	public boolean handleMouseWheel(int delta) {

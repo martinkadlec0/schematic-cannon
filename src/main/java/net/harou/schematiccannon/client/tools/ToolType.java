@@ -3,60 +3,35 @@ package net.harou.schematiccannon.client.tools;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
-import net.harou.schematiccannon.client.ModKeys;
-import net.harou.schematiccannon.client.gui.Icons;
-import net.harou.schematiccannon.util.Lang;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
+import net.harou.schematiccannon.client.ClientSchematicTools;
+import net.minecraft.world.item.ItemStack;
 
-public enum ToolType {
+/**
+ * The built-in tools of the schematic tool bar.
+ */
+public final class ToolType {
 
-	DEPLOY(new DeployTool(), Icons.I_TOOL_DEPLOY),
-	MOVE(new MoveTool(), Icons.I_TOOL_MOVE_XZ),
-	MOVE_Y(new MoveVerticalTool(), Icons.I_TOOL_MOVE_Y),
-	ROTATE(new RotateTool(), Icons.I_TOOL_ROTATE),
-	FLIP(new FlipTool(), Icons.I_TOOL_MIRROR),
-	PRINT(new PlaceTool(), Icons.I_CONFIRM);
+	public static final SchematicToolBase DEPLOY = new DeployTool();
+	public static final SchematicToolBase MOVE = new MoveTool();
+	public static final SchematicToolBase MOVE_Y = new MoveVerticalTool();
+	public static final SchematicToolBase ROTATE = new RotateTool();
+	public static final SchematicToolBase FLIP = new FlipTool();
+	public static final SchematicToolBase PRINT = new PlaceTool();
 
-	private final SchematicToolBase tool;
-	private final Icons icon;
-
-	ToolType(SchematicToolBase tool, Icons icon) {
-		this.tool = tool;
-		this.icon = icon;
-	}
-
-	public SchematicToolBase getTool() {
-		return tool;
-	}
-
-	private String langId() {
-		return "schematic.tool." + name().toLowerCase(Locale.ROOT);
-	}
-
-	public MutableComponent getDisplayName() {
-		return Lang.translate(langId());
-	}
-
-	public Icons getIcon() {
-		return icon;
-	}
-
-	public static List<ToolType> getTools(boolean creative) {
-		List<ToolType> tools = new ArrayList<>();
+	/**
+	 * The tools for a deployed schematic: the ones registered for its source (see {@link ClientSchematicTools}) first,
+	 * then the built-in ones. {@link #MOVE} is the one selected after deploying.
+	 */
+	public static List<SchematicToolBase> getTools(ItemStack stack, boolean creative) {
+		List<SchematicToolBase> tools = new ArrayList<>(ClientSchematicTools.get(stack));
 		Collections.addAll(tools, MOVE, MOVE_Y, DEPLOY, ROTATE, FLIP);
 		if (creative)
 			tools.add(PRINT);
 		return tools;
 	}
 
-	public List<Component> getDescription() {
-		List<Component> lines = new ArrayList<>();
-		for (int i = 0; i < 4; i++)
-			lines.add(Lang.translate(langId() + ".description." + i, ModKeys.getSprintKeyName(), ModKeys.getUseKeyName()));
-		return lines;
+	private ToolType() {
 	}
 
 }

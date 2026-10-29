@@ -1,7 +1,6 @@
 package net.harou.schematiccannon.client.outline;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -26,15 +25,10 @@ public class Outliner {
 	}
 
 	public OutlineParams chaseAABB(Object slot, AABB bb) {
-		OutlineEntry entry = outlines.get(slot);
-		if (entry == null || !(entry.outline instanceof ChasingAABBOutline)) {
-			entry = new OutlineEntry(new ChasingAABBOutline(bb));
-			outlines.put(slot, entry);
-		}
+		OutlineEntry entry = outlines.computeIfAbsent(slot, $ -> new OutlineEntry(new ChasingAABBOutline(bb)));
 		entry.ticksTillRemoval = 1;
-		ChasingAABBOutline outline = (ChasingAABBOutline) entry.outline;
-		outline.target(bb);
-		return outline.getParams();
+		entry.outline.target(bb);
+		return entry.outline.getParams();
 	}
 
 	public void clear() {
@@ -42,19 +36,16 @@ public class Outliner {
 	}
 
 	public void tickOutlines() {
-		Iterator<OutlineEntry> iterator = outlines.values()
-			.iterator();
-		while (iterator.hasNext()) {
-			OutlineEntry entry = iterator.next();
-			entry.tick();
-			if (!entry.isAlive())
-				iterator.remove();
-		}
+		outlines.values()
+			.removeIf(entry -> {
+				entry.tick();
+				return !entry.isAlive();
+			});
 	}
 
 	public void renderOutlines(PoseStack ms, ModBufferSource buffer, Vec3 camera, float pt) {
 		outlines.forEach((key, entry) -> {
-			Outline outline = entry.outline;
+			ChasingAABBOutline outline = entry.outline;
 			OutlineParams params = outline.getParams();
 			params.alpha = 1;
 			if (entry.isFading()) {
@@ -75,10 +66,10 @@ public class Outliner {
 	private static class OutlineEntry {
 		static final int FADE_TICKS = 8;
 
-		final Outline outline;
+		final ChasingAABBOutline outline;
 		int ticksTillRemoval = 1;
 
-		OutlineEntry(Outline outline) {
+		OutlineEntry(ChasingAABBOutline outline) {
 			this.outline = outline;
 		}
 

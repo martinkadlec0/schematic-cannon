@@ -1,7 +1,10 @@
 package net.harou.schematiccannon.client;
 
-import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4fc;
@@ -9,18 +12,23 @@ import org.joml.Matrix4fc;
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
 import net.harou.schematiccannon.SchematicCannon;
 import net.harou.schematiccannon.client.gui.GuiTextures;
 import net.harou.schematiccannon.client.outline.AABBOutline;
 import net.harou.schematiccannon.client.render.ModBufferSource;
+import net.harou.schematiccannon.client.render.ModRenderTypes;
 import net.harou.schematiccannon.client.screen.ToolSelectionScreen;
+import net.harou.schematiccannon.client.tools.DeployTool;
+import net.harou.schematiccannon.client.tools.SchematicToolBase;
 import net.harou.schematiccannon.client.tools.ToolType;
 import net.harou.schematiccannon.network.SchematicPlacePacket;
 import net.harou.schematiccannon.network.SchematicSyncPacket;
 import net.harou.schematiccannon.registry.ModBlocks;
 import net.harou.schematiccannon.registry.ModDataComponents;
-import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.schematic.SchematicItem;
+import net.harou.schematiccannon.schematic.SchematicPlacement;
 import net.harou.schematiccannon.schematic.level.SchematicLevel;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.client.DeltaTracker;
@@ -30,6 +38,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -50,50 +59,121 @@ import net.minecraft.world.phys.Vec3;
 public class SchematicHandler {
 
 	private static final int SYNC_DELAY = 10;
+	/** Downloads that answer within this many ticks show no indicator, so it does not flicker */
+	private static final int DOWNLOAD_INDICATOR_DELAY = 5;
+	private static final int OUTLINE_COLOR = 0x6886c5;
+	private static final int INVALID_OUTLINE_COLOR = 0xd04040;
 
+	/** The cache key of the shown schematic's source */
 	private String displayedSchematic;
+	/** Deployed, but the template is still downloading */
+	private boolean waitingForTemplate;
+	private final ActionBarMessages messages = new ActionBarMessages();
+	private final PendingSyncs pendingSyncs = new PendingSyncs();
+
+	/** Why the server would not print the schematic at serverCheckedPlacement, null if it would */
+	@Nullable
+	private Component serverPlacementProblem;
+	/** What the server's answer is for; it doesn't count for anything else, e.g. once the schematic was moved or turned */
+	@Nullable
+	private SchematicPlacement serverCheckedPlacement;
+	/** Why the deployed schematic may not be printed: the source's client check (see {@link ClientPlacementChecks}), else the server's */
+	@Nullable
+	private Component deployedProblem;
+	/** Why the schematic may not be deployed where the deploy tool would put it, from the client check */
+	@Nullable
+	private Component previewProblem;
 	private SchematicTransformation transformation;
 	private AABB bounds;
 	private boolean deployed;
 	private boolean active;
-	private ToolType currentTool;
+	private SchematicToolBase currentTool;
 
 	private int syncCooldown;
 	private int activeHotbarSlot;
 	private ItemStack activeSchematicItem;
 	private AABBOutline outline;
 
-	private final SchematicRenderer[] renderers = new SchematicRenderer[3];
+	/**
+	 * The preview built last. It is kept when the schematic is put away, so selecting it again shows it right away.
+	 */
+	@Nullable
+	private Preview preview;
+	/** Whether the preview is of the shown schematic, and not one kept from before */
+	private boolean previewShown;
 	private ToolSelectionScreen selectionScreen;
 	private boolean toolMenuKeyDown;
 	private boolean creative;
 
+	/**
+	 * A schematic's blocks placed in a level of their own, as they are and mirrored, with the renderers drawing them.
+	 * The mirrored ones are only built once they are shown.
+	 */
+	private class Preview {
+		final StructureTemplate template;
+		final Level level;
+		final Map<Mirror, SchematicRenderer> renderers = new EnumMap<>(Mirror.class);
+
+		Preview(StructureTemplate template, Level level, SchematicLevel placed) {
+			this.template = template;
+			this.level = level;
+			renderers.put(Mirror.NONE, new SchematicRenderer(placed, SchematicHandler.this::getLocalToWorld));
+		}
+
+		SchematicRenderer renderer(Mirror mirror) {
+			return renderers.computeIfAbsent(mirror, $ -> {
+				Vec3i size = template.getSize();
+				BlockPos pos = mirror == Mirror.FRONT_BACK ? BlockPos.ZERO.east(size.getX() - 1)
+					: BlockPos.ZERO.south(size.getZ() - 1);
+				SchematicLevel mirrored = new SchematicLevel(level);
+				template.placeInWorld(mirrored, pos, pos, new StructurePlaceSettings().setMirror(mirror),
+					mirrored.getRandom(), Block.UPDATE_CLIENTS);
+				return new SchematicRenderer(mirrored, SchematicHandler.this::getLocalToWorld);
+			});
+		}
+	}
+
 	public SchematicHandler() {
 		currentTool = ToolType.DEPLOY;
-		selectionScreen = new ToolSelectionScreen(List.of(ToolType.DEPLOY), this::equip);
+		showTools(List.of(ToolType.DEPLOY), ToolType.DEPLOY);
 		transformation = new SchematicTransformation();
 	}
 
 	public void tick() {
 		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer player = mc.player;
+		pendingSyncs.tick(player.getInventory());
 		ItemStack stack = mc.gameMode.getPlayerMode() == GameType.SPECTATOR ? null : findBlueprintInHand(player);
 		int slot = player.getInventory()
 			.getSelectedSlot();
 
-		// Switched to another item, slot or schematic: the previous one keeps its pending changes
+		// Switched to another item, slot or schematic: the previous one keeps its pending changes. The same stack can
+		// become another schematic, as a tool of another mod may change it in place.
 		if (active && (stack == null || slot != activeHotbarSlot || player.isCreative() != creative
-			|| !stack.get(ModDataComponents.SCHEMATIC_FILE)
+			|| !SchematicItem.getSource(stack)
+				.cacheKey(stack)
 				.equals(displayedSchematic)))
 			deactivate(true);
 		if (stack == null)
 			return;
+		if (active && stack != activeSchematicItem) {
+			// The server corrected an outdated size (see SchematicDownloads): shown again, keeping a change of ours
+			if (!showsSizeOf(stack))
+				deactivate(true);
+			// Another stack of the same schematic, e.g. a copy swapped into the slot, shows its own placement, as does a
+			// placement set elsewhere, e.g. by a command. A stack the server replaced has the shown placement, as ours was
+			// synced (see PendingSyncs); while a change of ours is not, it wins.
+			else if (syncCooldown == 0 && !showsPlacementOf(stack))
+				deactivate(false);
+		}
 
 		// The client stack is replaced whenever the server syncs it
 		activeSchematicItem = stack;
 		if (!active)
 			init(player, stack, slot);
 		transformation.tick();
+		if (waitingForTemplate)
+			tickDownload();
 
 		boolean keyDown = mc.gui.screen() == null && ModKeys.TOOL_MENU.isDown();
 		if (keyDown != toolMenuKeyDown)
@@ -105,63 +185,136 @@ public class SchematicHandler {
 			sync();
 
 		selectionScreen.update();
-		currentTool.getTool()
-			.updateSelection();
+		currentTool.updateSelection();
+		updatePlacementProblem();
+	}
+
+	/**
+	 * Checks where the schematic is deployed and where the deploy tool would put it, which may both be shown at once, and
+	 * shows the problem with the one the player is placing.
+	 */
+	private void updatePlacementProblem() {
+		BlockPos previewTarget = currentTool instanceof DeployTool deployTool ? deployTool.getDeployTarget() : null;
+		previewProblem = previewTarget == null ? null : checkOnClient(transformation.anchorFor(previewTarget));
+		// The client check covers the schematic while it moves, the server's answer the synced placement
+		Component deployedClientProblem = deployed ? checkOnClient(transformation.getAnchor()) : null;
+		deployedProblem = deployedClientProblem != null ? deployedClientProblem
+			: deployed && serverPlacementProblem != null && transformation.getPlacement()
+				.equals(serverCheckedPlacement)
+				? serverPlacementProblem : null;
+
+		// Not known before the template is here
+		messages.tick(waitingForTemplate ? null : previewTarget != null ? previewProblem : deployedProblem);
+	}
+
+	@Nullable
+	private Component checkOnClient(BlockPos anchor) {
+		// Runs every tick, so nothing is worked out for a source without a check
+		if (!ClientPlacementChecks.hasCheck(activeSchematicItem))
+			return null;
+		return ClientPlacementChecks.check(activeSchematicItem, transformation.placementAt(anchor)
+			.worldBounds(activeSchematicItem.get(ModDataComponents.SCHEMATIC_BOUNDS)));
 	}
 
 	private void init(LocalPlayer player, ItemStack stack, int slot) {
 		loadSettings(stack);
-		displayedSchematic = stack.get(ModDataComponents.SCHEMATIC_FILE);
+		displayedSchematic = SchematicItem.getSource(stack)
+			.cacheKey(stack);
+		// Selecting the schematic again retries a failed download; start it early, so it is there when deployed
+		ClientSchematicCache cache = SchematicCannonClient.SCHEMATIC_CACHE;
+		cache.clearFailure(displayedSchematic);
+		StructureTemplate cached = cache.get(displayedSchematic, slot);
+		// The stack's size is outdated, e.g. another copy got the file uploaded again: downloading it again makes the
+		// server correct it (see SchematicDownloads)
+		if (cached != null && !cached.getSize()
+			.equals(stack.get(ModDataComponents.SCHEMATIC_BOUNDS))) {
+			cache.invalidate(displayedSchematic);
+			cache.get(displayedSchematic, slot);
+		}
 		activeHotbarSlot = slot;
 		creative = player.isCreative();
 		active = true;
-		clearRenderers();
+		serverPlacementProblem = null;
+		deployedProblem = null;
+		previewProblem = null;
+		messages.onSchematicShown();
+		// Asks the server to check the placement, right away: it was just read from this stack, and a later sync could
+		// land on another copy of the schematic swapped into the slot meanwhile
+		if (deployed)
+			sync();
 		if (deployed) {
 			setupRenderer();
-			ToolType toolBefore = currentTool;
-			List<ToolType> tools = ToolType.getTools(creative);
-			selectionScreen = new ToolSelectionScreen(tools, this::equip);
-			if (tools.contains(toolBefore)) {
-				selectionScreen.setSelectedElement(toolBefore);
-				equip(toolBefore);
-			}
+			// Keeps the tool, e.g. when the schematic changed while it was being used
+			List<SchematicToolBase> tools = ToolType.getTools(stack, creative);
+			showTools(tools, tools.contains(currentTool) ? currentTool : ToolType.MOVE);
 		} else
-			selectionScreen = new ToolSelectionScreen(List.of(ToolType.DEPLOY), this::equip);
+			showTools(List.of(ToolType.DEPLOY), ToolType.DEPLOY);
 	}
 
+	/**
+	 * Puts the tools into the tool bar and equips the given one, or the first if it is not among them.
+	 */
+	private void showTools(List<SchematicToolBase> tools, SchematicToolBase equipped) {
+		selectionScreen = new ToolSelectionScreen(tools, equipped, this::equip);
+	}
+
+	/**
+	 * Shows the preview of the shown schematic once its template is here, building it unless it is the one kept.
+	 */
 	private void setupRenderer() {
-		clearRenderers();
+		previewShown = false;
 		Level clientWorld = Minecraft.getInstance().level;
-		StructureTemplate schematic = SchematicItem.loadSchematic(clientWorld, activeSchematicItem);
-		Vec3i size = schematic.getSize();
-		if (size.equals(Vec3i.ZERO))
+		StructureTemplate schematic = SchematicCannonClient.SCHEMATIC_CACHE.get(displayedSchematic, activeHotbarSlot);
+		// Until it is downloaded the outline shows the size, and the tools already work on it
+		waitingForTemplate = schematic == null;
+		if (schematic == null)
+			return;
+		if (schematic.getSize()
+			.equals(Vec3i.ZERO))
 			return;
 
-		SchematicLevel w = new SchematicLevel(clientWorld);
-		SchematicLevel wMirroredFB = new SchematicLevel(clientWorld);
-		SchematicLevel wMirroredLR = new SchematicLevel(clientWorld);
-		StructurePlaceSettings placementSettings = new StructurePlaceSettings();
-		BlockPos pos = BlockPos.ZERO;
-
-		try {
-			schematic.placeInWorld(w, pos, pos, placementSettings, w.getRandom(), Block.UPDATE_CLIENTS);
-		} catch (Exception e) {
-			Minecraft.getInstance().player.sendSystemMessage(Lang.translate("schematic.error"));
-			SchematicCannon.LOGGER.error("Failed to load Schematic for Previewing", e);
-			return;
+		// Selected again, the preview is still there. Not after its schematic changed: the cache makes a new template
+		// whenever it is downloaded again.
+		if (preview == null || preview.template != schematic || preview.level != clientWorld) {
+			dropPreview();
+			SchematicLevel w = new SchematicLevel(clientWorld);
+			try {
+				schematic.placeInWorld(w, BlockPos.ZERO, BlockPos.ZERO, new StructurePlaceSettings(), w.getRandom(),
+					Block.UPDATE_CLIENTS);
+			} catch (Exception e) {
+				Minecraft.getInstance().player.sendSystemMessage(Lang.translate("schematic.error"));
+				SchematicCannon.LOGGER.error("Failed to load Schematic for Previewing", e);
+				return;
+			}
+			preview = new Preview(schematic, clientWorld, w);
 		}
+		previewShown = true;
+	}
 
-		placementSettings.setMirror(Mirror.FRONT_BACK);
-		pos = BlockPos.ZERO.east(size.getX() - 1);
-		schematic.placeInWorld(wMirroredFB, pos, pos, placementSettings, wMirroredFB.getRandom(), Block.UPDATE_CLIENTS);
-
-		placementSettings.setMirror(Mirror.LEFT_RIGHT);
-		pos = BlockPos.ZERO.south(size.getZ() - 1);
-		schematic.placeInWorld(wMirroredLR, pos, pos, placementSettings, wMirroredLR.getRandom(), Block.UPDATE_CLIENTS);
-
-		renderers[0] = new SchematicRenderer(w, this::getLocalToWorld);
-		renderers[1] = new SchematicRenderer(wMirroredFB, this::getLocalToWorld);
-		renderers[2] = new SchematicRenderer(wMirroredLR, this::getLocalToWorld);
+	/**
+	 * Builds the preview once the template arrived, and shows the download in the action bar while it takes long.
+	 */
+	private void tickDownload() {
+		ClientSchematicCache cache = SchematicCannonClient.SCHEMATIC_CACHE;
+		switch (cache.getStatus(displayedSchematic)) {
+			case READY -> {
+				setupRenderer();
+				messages.clearDownloadMessage();
+			}
+			case FAILED -> {
+				waitingForTemplate = false;
+				messages.showDownloadMessage(Lang.translate("schematic.downloadFailed")
+					.withStyle(ChatFormatting.RED), ActionBarMessages.EVENT_TICKS);
+			}
+			case DOWNLOADING -> {
+				// Asks again, in case the download was dropped, e.g. by a cache reset
+				cache.get(displayedSchematic, activeHotbarSlot);
+				// Lasts while the download is running
+				if (cache.getDownloadTicks(displayedSchematic) > DOWNLOAD_INDICATOR_DELAY)
+					messages.showDownloadMessage(Lang.translate("schematic.downloading",
+						(int) (cache.getProgress(displayedSchematic) * 100)), 2);
+			}
+		}
 	}
 
 	/**
@@ -174,8 +327,16 @@ public class SchematicHandler {
 			.pose();
 	}
 
-	private void clearRenderers() {
-		Arrays.fill(renderers, null);
+	/**
+	 * Frees the kept preview, which holds on to the level it was built in and to buffers on the GPU.
+	 */
+	private void dropPreview() {
+		previewShown = false;
+		if (preview == null)
+			return;
+		preview.renderers.values()
+			.forEach(SchematicRenderer::close);
+		preview = null;
 	}
 
 	/**
@@ -191,11 +352,13 @@ public class SchematicHandler {
 				sync(slot);
 		}
 		active = false;
+		waitingForTemplate = false;
 		toolMenuKeyDown = false;
 		syncCooldown = 0;
 		activeSchematicItem = null;
 		displayedSchematic = null;
-		clearRenderers();
+		// The preview is kept for when its schematic is shown again
+		previewShown = false;
 	}
 
 	/**
@@ -203,6 +366,8 @@ public class SchematicHandler {
 	 */
 	public void reset() {
 		deactivate(false);
+		dropPreview();
+		pendingSyncs.clear();
 	}
 
 	/**
@@ -210,6 +375,7 @@ public class SchematicHandler {
 	 */
 	public void onLevelChange() {
 		deactivate(true);
+		dropPreview();
 	}
 
 	/**
@@ -217,7 +383,7 @@ public class SchematicHandler {
 	 */
 	public void renderSchematic(PoseStack ms, SubmitNodeCollector collector, CameraRenderState cameraState, Vec3 camera,
 		float pt) {
-		if (!active || !deployed)
+		if (!active || !deployed || !previewShown)
 			return;
 
 		ms.pushPose();
@@ -226,12 +392,10 @@ public class SchematicHandler {
 			.getValue(pt) < 0;
 		boolean fb = transformation.getScaleFB()
 			.getValue(pt) < 0;
-		if (lr && !fb && renderers[2] != null)
-			renderers[2].render(ms, collector, cameraState, camera, pt);
-		else if (fb && !lr && renderers[1] != null)
-			renderers[1].render(ms, collector, cameraState, camera, pt);
-		else if (renderers[0] != null)
-			renderers[0].render(ms, collector, cameraState, camera, pt);
+		// Mirrored both ways is drawn as a half turn of the unmirrored one, see SchematicTransformation
+		Mirror mirror = lr && !fb ? Mirror.LEFT_RIGHT : fb && !lr ? Mirror.FRONT_BACK : Mirror.NONE;
+		preview.renderer(mirror)
+			.render(ms, collector, cameraState, camera, pt);
 		ms.popPose();
 	}
 
@@ -243,21 +407,35 @@ public class SchematicHandler {
 			return;
 
 		ms.pushPose();
-		currentTool.getTool()
-			.renderTool(ms, buffer, camera, pt);
+		currentTool.renderTool(ms, buffer, camera, pt);
 		ms.popPose();
 
 		ms.pushPose();
 		transformation.applyTransformations(ms, camera, pt);
-		currentTool.getTool()
-			.renderOnSchematic(ms, buffer, pt);
+		currentTool.renderOnSchematic(ms, buffer, pt);
 		ms.popPose();
 	}
 
+	/**
+	 * Draws the schematic's bounds in the pose's coordinates, for the tools.
+	 *
+	 * @param faces     whether the faces are drawn too, checkered
+	 * @param highlight the face drawn stronger than the others, if any
+	 */
+	public void renderOutline(PoseStack ms, ModBufferSource buffer, int color, boolean faces,
+		@Nullable Direction highlight, float pt) {
+		outline.getParams()
+			.colored(color)
+			.lineWidth(1 / 16f)
+			.withFaceTexture(faces ? ModRenderTypes.CHECKERED : null)
+			.highlightFace(highlight);
+		outline.render(ms, buffer, Vec3.ZERO, pt);
+	}
+
 	public void updateRenderers() {
-		for (SchematicRenderer renderer : renderers)
-			if (renderer != null)
-				renderer.update();
+		if (preview != null)
+			preview.renderers.values()
+				.forEach(SchematicRenderer::update);
 	}
 
 	public void renderOverlay(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
@@ -289,8 +467,7 @@ public class SchematicHandler {
 			&& mc.level.getBlockState(blockHitResult.getBlockPos())
 				.is(ModBlocks.SCHEMATICANNON))
 			return false;
-		return currentTool.getTool()
-			.handleRightClick();
+		return currentTool.handleRightClick();
 	}
 
 	private void onToolMenuKey(boolean pressed) {
@@ -307,8 +484,7 @@ public class SchematicHandler {
 	 * Whether the mouse wheel is used for the tools right now, so vanilla must not get it.
 	 */
 	public boolean wantsScroll() {
-		return active && (selectionScreen.focused || ModKeys.sprintKeyDown() && currentTool.getTool()
-			.usesMouseWheel());
+		return active && (selectionScreen.focused || ModKeys.sprintKeyDown() && currentTool.usesMouseWheel());
 	}
 
 	public boolean mouseScrolled(int delta) {
@@ -320,19 +496,14 @@ public class SchematicHandler {
 			return true;
 		}
 		if (ModKeys.sprintKeyDown())
-			return currentTool.getTool()
-				.handleMouseWheel(delta);
+			return currentTool.handleMouseWheel(delta);
 		return false;
 	}
 
 	@Nullable
 	private ItemStack findBlueprintInHand(Player player) {
 		ItemStack stack = player.getMainHandItem();
-		if (!stack.is(ModItems.SCHEMATIC))
-			return null;
-		if (!stack.has(ModDataComponents.SCHEMATIC_FILE) || !stack.has(ModDataComponents.SCHEMATIC_BOUNDS))
-			return null;
-		return stack;
+		return SchematicItem.isValid(stack) ? stack : null;
 	}
 
 	public void markDirty() {
@@ -345,43 +516,44 @@ public class SchematicHandler {
 	}
 
 	private void sync(int slot) {
-		StructurePlaceSettings settings = transformation.toSettings();
-		BlockPos anchor = transformation.getAnchor();
-		ClientPlayNetworking.send(new SchematicSyncPacket(slot, settings, anchor, deployed));
-		// Same as the server does, so a re-init before its update arrives shows this placement
+		SchematicPlacement placement = transformation.getPlacement();
+		int syncId = ThreadLocalRandom.current()
+			.nextInt();
+		ClientPlayNetworking.send(new SchematicSyncPacket(slot, deployed, placement, syncId));
 		ItemStack stack = Minecraft.getInstance().player.getInventory()
 			.getItem(slot);
-		if (stack.is(ModItems.SCHEMATIC)) {
-			stack.set(ModDataComponents.SCHEMATIC_DEPLOYED, deployed);
-			stack.set(ModDataComponents.SCHEMATIC_ANCHOR, anchor);
-			stack.set(ModDataComponents.SCHEMATIC_ROTATION, settings.getRotation());
-			stack.set(ModDataComponents.SCHEMATIC_MIRROR, settings.getMirror());
-		}
+		if (SchematicItem.isValid(stack))
+			pendingSyncs.sent(slot, stack, syncId, deployed, placement);
 	}
 
 	/**
-	 * The inventory slot of the schematic this handler showed, or -1 if it is gone.
+	 * The inventory slot of the schematic this handler showed, or -1 if it is gone. A stack the server replaced is only
+	 * recognised in its hotbar slot: elsewhere a schematic with the same cache key may be a copy (see the cloning
+	 * recipe), whose own placement must not be overwritten.
 	 */
 	private int findActiveItemSlot() {
 		Inventory inventory = Minecraft.getInstance().player.getInventory();
 		for (int i = 0; i < inventory.getContainerSize(); i++)
 			if (inventory.getItem(i) == activeSchematicItem)
 				return i;
-		if (displayedSchematic.equals(inventory.getItem(activeHotbarSlot)
-			.get(ModDataComponents.SCHEMATIC_FILE)))
-			return activeHotbarSlot;
-		for (int i = 0; i < inventory.getContainerSize(); i++) {
-			ItemStack stack = inventory.getItem(i);
-			if (stack.is(ModItems.SCHEMATIC) && displayedSchematic.equals(stack.get(ModDataComponents.SCHEMATIC_FILE)))
-				return i;
-		}
-		return -1;
+		return showsSchematic(inventory.getItem(activeHotbarSlot)) ? activeHotbarSlot : -1;
 	}
 
-	public void equip(ToolType tool) {
+	/**
+	 * Whether the shown schematic's cache key matches.
+	 */
+	public boolean showsSchematic(Predicate<String> keys) {
+		return active && displayedSchematic != null && keys.test(displayedSchematic);
+	}
+
+	private boolean showsSchematic(ItemStack stack) {
+		return SchematicItem.isValid(stack) && displayedSchematic.equals(SchematicItem.getSource(stack)
+			.cacheKey(stack));
+	}
+
+	public void equip(SchematicToolBase tool) {
 		this.currentTool = tool;
-		currentTool.getTool()
-			.init();
+		currentTool.init();
 	}
 
 	public void loadSettings(ItemStack blueprint) {
@@ -393,35 +565,38 @@ public class SchematicHandler {
 		Vec3i size = blueprint.get(ModDataComponents.SCHEMATIC_BOUNDS);
 		bounds = new AABB(0, 0, 0, size.getX(), size.getY(), size.getZ());
 		outline = new AABBOutline(bounds);
-		outline.getParams()
-			.colored(0x6886c5)
-			.lineWidth(1 / 16f);
 		transformation.init(anchor, settings, bounds);
 	}
 
+	/**
+	 * Deploys the schematic where the transformation has it, e.g. after a tool moved it there, and has that synced.
+	 */
 	public void deploy() {
 		if (!active)
 			return;
-		if (!deployed) {
-			List<ToolType> tools = ToolType.getTools(creative);
-			selectionScreen = new ToolSelectionScreen(tools, this::equip);
-		}
+		activeSchematicItem.set(ModDataComponents.SCHEMATIC_DEPLOYED, true);
+		activeSchematicItem.set(ModDataComponents.SCHEMATIC_ANCHOR, transformation.getAnchor());
+		markDirty();
+		if (!deployed)
+			showTools(ToolType.getTools(activeSchematicItem, creative), ToolType.MOVE);
 		deployed = true;
+		// The server checks the new placement once it is synced
+		serverPlacementProblem = null;
 		setupRenderer();
 	}
 
 	public String getCurrentSchematicName() {
-		return displayedSchematic != null ? displayedSchematic : "-";
+		return activeSchematicItem != null ? SchematicItem.getSource(activeSchematicItem)
+			.displayName(activeSchematicItem)
+			.getString() : "-";
 	}
 
 	public void printInstantly() {
 		// The server prints this stack, so it needs the placement that is shown, which may not be synced yet
 		ItemStack print = activeSchematicItem.copy();
-		StructurePlaceSettings settings = transformation.toSettings();
 		print.set(ModDataComponents.SCHEMATIC_DEPLOYED, true);
-		print.set(ModDataComponents.SCHEMATIC_ANCHOR, transformation.getAnchor());
-		print.set(ModDataComponents.SCHEMATIC_ROTATION, settings.getRotation());
-		print.set(ModDataComponents.SCHEMATIC_MIRROR, settings.getMirror());
+		transformation.getPlacement()
+			.applyTo(print);
 		ClientPlayNetworking.send(new SchematicPlacePacket(print));
 		// Undeploy, keeping the placement for the next deploy
 		deployed = false;
@@ -450,8 +625,52 @@ public class SchematicHandler {
 		return activeSchematicItem;
 	}
 
-	public AABBOutline getOutline() {
-		return outline;
+	/** Whether the preview has the stack's size */
+	private boolean showsSizeOf(ItemStack stack) {
+		Vec3i size = stack.get(ModDataComponents.SCHEMATIC_BOUNDS);
+		return size != null && size.getX() == bounds.getXsize() && size.getY() == bounds.getYsize()
+			&& size.getZ() == bounds.getZsize();
+	}
+
+	/** Whether the stack is placed where the preview shows it */
+	private boolean showsPlacementOf(ItemStack stack) {
+		if (stack.getOrDefault(ModDataComponents.SCHEMATIC_DEPLOYED, false) != deployed)
+			return false;
+		return !deployed || SchematicPlacement.of(stack)
+			.equals(transformation.getPlacement());
+	}
+
+	/**
+	 * The server's check of the synced placement, shown with a red outline and the reason in the action bar. Only an
+	 * answer for the placement shown now counts: not for an earlier one, or another copy of the schematic.
+	 */
+	public void onPlacementChecked(String key, SchematicPlacement checked, @Nullable Component problem) {
+		if (active && deployed && key.equals(displayedSchematic) && checked.equals(transformation.getPlacement())) {
+			serverPlacementProblem = problem;
+			serverCheckedPlacement = checked;
+		}
+	}
+
+	/**
+	 * Shows a tool's message in the action bar for a while, e.g. a value the player just changed with it. It comes
+	 * before the download and placement problems, see {@link ActionBarMessages}.
+	 */
+	public void showToolMessage(Component message) {
+		messages.showToolMessage(message);
+	}
+
+	/**
+	 * Color of the deployed schematic's outline.
+	 */
+	public int getOutlineColor() {
+		return deployedProblem != null ? INVALID_OUTLINE_COLOR : OUTLINE_COLOR;
+	}
+
+	/**
+	 * Color of the outline the deploy tool shows at the cursor.
+	 */
+	public int getPreviewOutlineColor() {
+		return previewProblem != null ? INVALID_OUTLINE_COLOR : OUTLINE_COLOR;
 	}
 
 }

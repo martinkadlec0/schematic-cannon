@@ -5,10 +5,12 @@ import static net.minecraft.ChatFormatting.GRAY;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.harou.schematiccannon.client.ModKeys;
 import net.harou.schematiccannon.cannon.SchematicannonBlockEntity;
+import net.harou.schematiccannon.cannon.SchematicannonBlockEntity.ReplaceMode;
 import net.harou.schematiccannon.cannon.SchematicannonMenu;
 import net.harou.schematiccannon.client.gui.BaseContainerScreen;
 import net.harou.schematiccannon.client.gui.GuiTextures;
@@ -24,7 +26,6 @@ import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -49,10 +50,17 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 	private final Component optionEnabled = Lang.translate("gui.schematicannon.optionEnabled");
 	private final Component optionDisabled = Lang.translate("gui.schematicannon.optionDisabled");
 
-	protected List<IconButton> replaceLevelButtons;
+	/**
+	 * A placement option of the cannon.
+	 *
+	 * @param key     its name and description are translated from {@code gui.schematicannon.option.<key>}
+	 * @param enabled whether the cannon has it on
+	 */
+	private record Setting(IconButton button, String key, BooleanSupplier enabled) {
+	}
 
-	protected IconButton skipMissingButton;
-	protected IconButton skipBlockEntitiesButton;
+	/** The buttons of the settings panel, which are only visible while it is shown */
+	private List<Setting> settings;
 
 	protected IconButton playButton;
 	protected Indicator playIndicator;
@@ -63,14 +71,11 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 
 	private boolean showSettings;
 
-	protected List<AbstractWidget> placementSettingWidgets;
-
 	private final ItemStack renderedItem = new ItemStack(ModItems.SCHEMATICANNON);
 
 	public SchematicannonScreen(SchematicannonMenu menu, Inventory inventory, Component title) {
 		super(menu, inventory, title, BG_TOP.getWidth(),
 			BG_TOP.getHeight() + BG_BOTTOM.getHeight() + 2 + GuiTextures.PLAYER_INVENTORY.getHeight());
-		placementSettingWidgets = new ArrayList<>();
 	}
 
 	@Override
@@ -82,77 +87,50 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 		int y = topPos;
 
 		// Play Pause Stop
-		playButton = new IconButton(x + 75, y + 85, Icons.I_PLAY);
-		playButton.withCallback(() -> sendOptionUpdate(Option.PLAY, true));
+		playButton = new IconButton(x + 75, y + 85, Icons.I_PLAY, () -> sendOptionUpdate(Option.PLAY, true));
 		playIndicator = new Indicator(x + 75, y + 79);
-		pauseButton = new IconButton(x + 93, y + 85, Icons.I_PAUSE);
-		pauseButton.withCallback(() -> sendOptionUpdate(Option.PAUSE, true));
+		pauseButton = new IconButton(x + 93, y + 85, Icons.I_PAUSE, () -> sendOptionUpdate(Option.PAUSE, true));
 		pauseIndicator = new Indicator(x + 93, y + 79);
-		resetButton = new IconButton(x + 111, y + 85, Icons.I_STOP);
-		resetButton.withCallback(() -> sendOptionUpdate(Option.STOP, true));
+		resetButton = new IconButton(x + 111, y + 85, Icons.I_STOP, () -> sendOptionUpdate(Option.STOP, true));
 		resetIndicator = new Indicator(x + 111, y + 79);
 		addRenderableWidgets(playButton, playIndicator, pauseButton, pauseIndicator, resetButton, resetIndicator);
 
-		IconButton confirmButton = new IconButton(x + 180, y + 111, Icons.I_CONFIRM);
-		confirmButton.withCallback(this::onClose);
-		addRenderableWidget(confirmButton);
+		addRenderableWidget(new IconButton(x + 180, y + 111, Icons.I_CONFIRM, this::onClose));
 
-		IconButton showSettingsButton = new IconButton(x + 8, y + 111, Icons.I_PLACEMENT_SETTINGS);
-		showSettingsButton.withCallback(() -> {
+		IconButton showSettingsButton = new IconButton(x + 8, y + 111, Icons.I_PLACEMENT_SETTINGS, () -> {
 			showSettings = !showSettings;
-			initPlacementSettings();
+			settings.forEach(setting -> setting.button.visible = showSettings);
 		});
 		showSettingsButton.setToolTip(Lang.translate(SHOW_SETTINGS));
 		addRenderableWidget(showSettingsButton);
 
-		initPlacementSettings();
+		settings = List.of(
+			replaceSetting(ReplaceMode.DONT_REPLACE, Option.DONT_REPLACE, Icons.I_DONT_REPLACE, "dontReplaceSolid"),
+			replaceSetting(ReplaceMode.REPLACE_SOLID, Option.REPLACE_SOLID, Icons.I_REPLACE_SOLID, "replaceWithSolid"),
+			replaceSetting(ReplaceMode.REPLACE_ANY, Option.REPLACE_ANY, Icons.I_REPLACE_ANY, "replaceWithAny"),
+			replaceSetting(ReplaceMode.REPLACE_EMPTY, Option.REPLACE_EMPTY, Icons.I_REPLACE_EMPTY, "replaceWithEmpty"),
+			new Setting(new IconButton(x + 111, y + 111, Icons.I_SKIP_MISSING,
+				() -> sendOptionUpdate(Option.SKIP_MISSING, !menu.contentHolder.options.skipMissing())),
+				"skipMissing", () -> menu.contentHolder.options.skipMissing()),
+			new Setting(new IconButton(x + 135, y + 111, Icons.I_SKIP_BLOCK_ENTITIES,
+				() -> sendOptionUpdate(Option.SKIP_BLOCK_ENTITIES, !menu.contentHolder.options.replaceBlockEntities())),
+				"skipBlockEntities", () -> !menu.contentHolder.options.replaceBlockEntities()));
+		for (Setting setting : settings) {
+			setting.button.visible = showSettings;
+			addRenderableWidget(setting.button);
+		}
 		containerTick();
 	}
 
-	private void initPlacementSettings() {
-		removeWidgets(placementSettingWidgets);
-		placementSettingWidgets.clear();
-
-		if (!showSettings)
-			return;
-
-		int x = leftPos;
-		int y = topPos;
-
-		// Replace settings
-		replaceLevelButtons = new ArrayList<>(4);
-		List<Icons> icons =
-			List.of(Icons.I_DONT_REPLACE, Icons.I_REPLACE_SOLID, Icons.I_REPLACE_ANY, Icons.I_REPLACE_EMPTY);
-		List<Component> toolTips = List.of(Lang.translate("gui.schematicannon.option.dontReplaceSolid"),
-			Lang.translate("gui.schematicannon.option.replaceWithSolid"),
-			Lang.translate("gui.schematicannon.option.replaceWithAny"),
-			Lang.translate("gui.schematicannon.option.replaceWithEmpty"));
-
-		for (int i = 0; i < 4; i++) {
-			IconButton replaceLevelButton = new IconButton(x + 33 + i * 18, y + 111, icons.get(i));
-			int replaceMode = i;
-			replaceLevelButton.withCallback(() -> {
-				if (menu.contentHolder.replaceMode != replaceMode)
-					sendOptionUpdate(Option.values()[replaceMode], true);
-			});
-			replaceLevelButton.setToolTip(toolTips.get(i));
-			replaceLevelButtons.add(replaceLevelButton);
-		}
-		placementSettingWidgets.addAll(replaceLevelButtons);
-
-		// Other Settings
-		skipMissingButton = new IconButton(x + 111, y + 111, Icons.I_SKIP_MISSING);
-		skipMissingButton.withCallback(() -> sendOptionUpdate(Option.SKIP_MISSING, !menu.contentHolder.skipMissing));
-		skipMissingButton.setToolTip(Lang.translate("gui.schematicannon.option.skipMissing"));
-		placementSettingWidgets.add(skipMissingButton);
-
-		skipBlockEntitiesButton = new IconButton(x + 135, y + 111, Icons.I_SKIP_BLOCK_ENTITIES);
-		skipBlockEntitiesButton.withCallback(
-			() -> sendOptionUpdate(Option.SKIP_BLOCK_ENTITIES, !menu.contentHolder.replaceBlockEntities));
-		skipBlockEntitiesButton.setToolTip(Lang.translate("gui.schematicannon.option.skipBlockEntities"));
-		placementSettingWidgets.add(skipBlockEntitiesButton);
-
-		addRenderableWidgets(placementSettingWidgets);
+	/**
+	 * One of the four settings for which blocks the cannon replaces; the cannon has exactly one of them on.
+	 */
+	private Setting replaceSetting(ReplaceMode mode, Option option, Icons icon, String key) {
+		IconButton button = new IconButton(leftPos + 33 + mode.ordinal() * 18, topPos + 111, icon, () -> {
+			if (menu.contentHolder.options.replaceMode() != mode)
+				sendOptionUpdate(option, true);
+		});
+		return new Setting(button, key, () -> menu.contentHolder.options.replaceMode() == mode);
 	}
 
 	@Override
@@ -161,11 +139,21 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 
 		SchematicannonBlockEntity be = menu.contentHolder;
 
-		if (showSettings) {
-			for (int replaceMode = 0; replaceMode < replaceLevelButtons.size(); replaceMode++)
-				replaceLevelButtons.get(replaceMode).green = replaceMode == be.replaceMode;
-			skipMissingButton.green = be.skipMissing;
-			skipBlockEntitiesButton.green = !be.replaceBlockEntities;
+		// The hovered setting says more while the tooltip key is held
+		boolean detailed = ModKeys.tooltipKeyDown();
+		for (Setting setting : settings) {
+			IconButton button = setting.button;
+			boolean enabled = setting.enabled.getAsBoolean();
+			String key = "gui.schematicannon.option." + setting.key;
+			button.green = enabled;
+			button.setToolTip(Lang.translate(key));
+			List<Component> tip = button.getToolTip();
+			tip.add(TooltipHelper.holdShift(detailed));
+			if (detailed && button.isHovered()) {
+				tip.add((enabled ? optionEnabled : optionDisabled).plainCopy()
+					.withStyle(enabled ? ChatFormatting.DARK_GREEN : ChatFormatting.RED));
+				tip.addAll(TooltipHelper.cutTextComponent(Lang.translate(key + ".description"), Palette.ALL_GRAY));
+			}
 		}
 
 		playIndicator.state = State.OFF;
@@ -192,42 +180,6 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 			resetButton.active = false;
 		}
 		}
-
-		handleTooltips();
-	}
-
-	protected void handleTooltips() {
-		if (!showSettings)
-			return;
-
-		for (AbstractWidget w : placementSettingWidgets)
-			if (w instanceof IconButton button && !button.getToolTip()
-				.isEmpty()) {
-				button.setToolTip(button.getToolTip()
-					.get(0));
-				button.getToolTip()
-					.add(TooltipHelper.holdShift(ModKeys.sneakKeyDown()));
-			}
-
-		if (ModKeys.sneakKeyDown()) {
-			fillToolTip(skipMissingButton, "skipMissing");
-			fillToolTip(skipBlockEntitiesButton, "skipBlockEntities");
-			fillToolTip(replaceLevelButtons.get(0), "dontReplaceSolid");
-			fillToolTip(replaceLevelButtons.get(1), "replaceWithSolid");
-			fillToolTip(replaceLevelButtons.get(2), "replaceWithAny");
-			fillToolTip(replaceLevelButtons.get(3), "replaceWithEmpty");
-		}
-	}
-
-	private void fillToolTip(IconButton button, String tooltipKey) {
-		if (!button.isHovered())
-			return;
-		boolean enabled = button.green;
-		List<Component> tip = button.getToolTip();
-		tip.add((enabled ? optionEnabled : optionDisabled).plainCopy()
-			.withStyle(enabled ? ChatFormatting.DARK_GREEN : ChatFormatting.RED));
-		tip.addAll(TooltipHelper.cutTextComponent(
-			Lang.translate("gui.schematicannon.option." + tooltipKey + ".description"), Palette.ALL_GRAY));
 	}
 
 	@Override
@@ -278,12 +230,8 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 	protected void renderForeground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
 		SchematicannonBlockEntity be = menu.contentHolder;
 
-		int x = leftPos;
-		int y = topPos;
-
-		int fuelX = x + 36, fuelY = y + 19;
-		if (mouseX >= fuelX && mouseY >= fuelY && mouseX <= fuelX + GuiTextures.SCHEMATICANNON_FUEL.getWidth()
-			&& mouseY <= fuelY + GuiTextures.SCHEMATICANNON_FUEL.getHeight())
+		GuiTextures fuel = GuiTextures.SCHEMATICANNON_FUEL;
+		if (isHovering(36, 19, fuel.getWidth(), fuel.getHeight(), mouseX, mouseY))
 			graphics.setComponentTooltipForNextFrame(font, getFuelLevelTooltip(be), mouseX, mouseY);
 
 		if (hoveredSlot != null && !hoveredSlot.hasItem()) {
@@ -298,15 +246,10 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 					TooltipHelper.cutTextComponent(Lang.translate(key), Palette.GRAY_AND_BLUE), mouseX, mouseY);
 		}
 
-		if (be.missingItem != null) {
-			int missingBlockX = x + 128, missingBlockY = y + 49;
-			if (mouseX >= missingBlockX && mouseY >= missingBlockY && mouseX <= missingBlockX + 16
-				&& mouseY <= missingBlockY + 16)
-				graphics.setTooltipForNextFrame(font, be.missingItem, mouseX, mouseY);
-		}
+		if (be.missingItem != null && isHovering(128, 49, 16, 16, mouseX, mouseY))
+			graphics.setTooltipForNextFrame(font, be.missingItem, mouseX, mouseY);
 
-		int paperX = x + 112, paperY = y + 19;
-		if (mouseX >= paperX && mouseY >= paperY && mouseX <= paperX + 16 && mouseY <= paperY + 16)
+		if (isHovering(112, 19, 16, 16, mouseX, mouseY))
 			graphics.setTooltipForNextFrame(font, listPrinter, mouseX, mouseY);
 
 		super.renderForeground(graphics, mouseX, mouseY, partialTicks);

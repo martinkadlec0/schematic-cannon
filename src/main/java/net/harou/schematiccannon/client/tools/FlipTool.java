@@ -2,6 +2,7 @@ package net.harou.schematiccannon.client.tools;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 
+import net.harou.schematiccannon.client.gui.Icons;
 import net.harou.schematiccannon.client.outline.AABBOutline;
 import net.harou.schematiccannon.client.render.ModBufferSource;
 import net.harou.schematiccannon.client.render.ModRenderTypes;
@@ -11,14 +12,12 @@ import net.minecraft.core.Direction.AxisDirection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-public class FlipTool extends SchematicToolBase {
+public class FlipTool extends BuiltInTool {
 
 	private final AABBOutline outline = new AABBOutline(new AABB(BlockPos.ZERO));
 
-	@Override
-	public void init() {
-		super.init();
-		renderSelectedFace = false;
+	public FlipTool() {
+		super("flip", Icons.I_TOOL_MIRROR);
 	}
 
 	@Override

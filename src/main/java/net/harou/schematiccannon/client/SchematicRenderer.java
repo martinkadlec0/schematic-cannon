@@ -1,18 +1,22 @@
 package net.harou.schematiccannon.client;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import net.harou.schematiccannon.SchematicCannon;
+import net.harou.schematiccannon.client.render.PreviewRenderTypes;
+import net.harou.schematiccannon.client.render.SchematicMesh;
 import net.harou.schematiccannon.client.render.VertexRecorder;
 import net.harou.schematiccannon.schematic.level.SchematicLevel;
 import net.minecraft.client.Minecraft;
@@ -20,11 +24,11 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockQuadOutput;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
@@ -42,12 +46,12 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Renders a schematic preview. Block models are tessellated once per render layer into a vertex list that is replayed
- * every frame, block entities are drawn through their renderers.
+ * Renders a schematic preview. Block models are tessellated once per render layer into a {@link SchematicMesh}, block
+ * entities are drawn through their renderers.
  */
-public class SchematicRenderer {
+public class SchematicRenderer implements AutoCloseable {
 
-	private final Map<RenderType, VertexRecorder> meshes = new LinkedHashMap<>();
+	private final Map<ChunkSectionLayer, SchematicMesh> meshes = new EnumMap<>(ChunkSectionLayer.class);
 	private final SchematicLevel schematic;
 	private final BlockPos anchor;
 	private final List<BlockEntity> renderedBlockEntities = new ArrayList<>();
@@ -55,12 +59,25 @@ public class SchematicRenderer {
 	private boolean ambientOcclusion;
 	private boolean cutoutLeaves;
 
+	/** How the preview was turned and scaled in the frame before; the meshes are uploaded once that stays the same */
+	private final Matrix3f lastTurn = new Matrix3f();
+
 	// Grass, foliage and water colors come from the biomes where the schematic is shown
 	private static final long TINT_REDRAW_DELAY_MS = 300;
 	private final Supplier<Matrix4fc> localToWorld;
+	/** The biome colors the meshes were drawn with; empty if nothing in the schematic takes one */
+	private final List<Tint> tints = new ArrayList<>();
 	private final Matrix4f tintedAt = new Matrix4f();
 	private final Matrix4f movedTo = new Matrix4f();
 	private long movedAt;
+
+	/**
+	 * A biome color looked up while drawing the meshes.
+	 *
+	 * @param pos in the schematic's level, see {@link BlockPos#asLong()}
+	 */
+	private record Tint(long pos, ColorResolver resolver, int color) {
+	}
 
 	/**
 	 * @param localToWorld where the schematic is shown, for biome tints
@@ -90,23 +107,46 @@ public class SchematicRenderer {
 			redraw();
 		changed = false;
 
-		meshes.forEach((layer, mesh) -> collector.submitCustomGeometry(ms, layer, mesh::renderInto));
+		Matrix3f turn = ms.last()
+			.pose()
+			.get3x3(new Matrix3f());
+		boolean standsStill = turn.equals(lastTurn, 0);
+		lastTurn.set(turn);
+		for (SchematicMesh mesh : meshes.values())
+			mesh.submit(ms, collector, standsStill);
 
 		renderBlockEntities(ms, collector, cameraState, camera, pt);
 	}
 
 	/**
-	 * Redraws with the new biome tints once the schematic stopped moving, not on every step of a move.
+	 * Redraws with the new biome tints once the schematic stopped moving, not on every step of a move, and only if a
+	 * color is different there.
 	 */
 	private void checkMoved() {
+		if (tints.isEmpty())
+			return;
 		Matrix4fc current = localToWorld.get();
 		if (current.equals(tintedAt, 1e-3f))
 			return;
 		if (!current.equals(movedTo, 1e-3f)) {
 			movedTo.set(current);
 			movedAt = Util.getMillis();
-		} else if (Util.getMillis() - movedAt > TINT_REDRAW_DELAY_MS)
-			changed = true;
+		} else if (Util.getMillis() - movedAt > TINT_REDRAW_DELAY_MS) {
+			if (tintsDifferAt(current))
+				changed = true;
+			else
+				tintedAt.set(current);
+		}
+	}
+
+	private boolean tintsDifferAt(Matrix4fc localToWorld) {
+		RenderLevel level =
+			new RenderLevel(schematic, Minecraft.getInstance().level, new Matrix4f(localToWorld), anchor, tints);
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (Tint tint : tints)
+			if (level.tintAt(pos.set(tint.pos()), tint.resolver()) != tint.color())
+				return true;
+		return false;
 	}
 
 	private void renderBlockEntities(PoseStack ms, SubmitNodeCollector collector, CameraRenderState cameraState,
@@ -137,7 +177,8 @@ public class SchematicRenderer {
 	}
 
 	protected void redraw() {
-		meshes.clear();
+		close();
+		tints.clear();
 
 		Minecraft mc = Minecraft.getInstance();
 		BlockStateModelSet models = mc.getModelManager()
@@ -147,13 +188,15 @@ public class SchematicRenderer {
 		cutoutLeaves = mc.options.cutoutLeaves()
 			.get();
 		ModelBlockRenderer blockRenderer = new ModelBlockRenderer(ambientOcclusion, true, mc.getBlockColors());
+		FluidRenderer fluidRenderer = new FluidRenderer(mc.getModelManager()
+			.getFluidStateModelSet());
 		BlockQuadOutput output = (x, y, z, quad, instance) -> getMesh(quad.materialInfo()
-			.layer()).putBlockBakedQuad(x, y, z, quad, instance);
-		BlockQuadOutput solidOutput =
-			(x, y, z, quad, instance) -> getMesh(ChunkSectionLayer.SOLID).putBlockBakedQuad(x, y, z, quad, instance);
+			.layer(), 0, 0, 0).putBlockBakedQuad(x, y, z, quad, instance);
+		BlockQuadOutput solidOutput = (x, y, z, quad, instance) -> getMesh(ChunkSectionLayer.SOLID, 0, 0, 0)
+			.putBlockBakedQuad(x, y, z, quad, instance);
 		tintedAt.set(localToWorld.get());
 		movedTo.set(tintedAt);
-		BlockAndTintGetter level = new RenderLevel(schematic, mc.level, new Matrix4f(tintedAt), anchor);
+		BlockAndTintGetter level = new RenderLevel(schematic, mc.level, new Matrix4f(tintedAt), anchor, tints);
 		BlockPos.MutableBlockPos mutableBlockPos = new BlockPos.MutableBlockPos();
 		BoundingBox bounds = schematic.getBounds();
 
@@ -162,6 +205,13 @@ public class SchematicRenderer {
 			bounds.maxY(), bounds.maxZ())) {
 			BlockPos pos = mutableBlockPos.setWithOffset(localPos, anchor);
 			BlockState state = schematic.getBlockState(pos);
+			// Water and lava, also of waterlogged blocks; vanilla writes them at the position within the chunk section
+			FluidState fluid = state.getFluidState();
+			if (!fluid.isEmpty()) {
+				float dx = localPos.getX() - (pos.getX() & 15), dy = localPos.getY() - (pos.getY() & 15),
+					dz = localPos.getZ() - (pos.getZ() & 15);
+				fluidRenderer.tesselate(level, pos, layer -> getMesh(layer, dx, dy, dz), state, fluid);
+			}
 			if (state.getRenderShape() != RenderShape.MODEL)
 				continue;
 			blockRenderer.tesselateBlock(ModelBlockRenderer.forceOpaque(cutoutLeaves, state) ? solidOutput : output,
@@ -170,19 +220,37 @@ public class SchematicRenderer {
 		schematic.renderMode = false;
 	}
 
-	private VertexRecorder getMesh(ChunkSectionLayer layer) {
-		return meshes.computeIfAbsent(switch (layer) {
+	/**
+	 * Where the layer's vertices are written, which are moved by the offset.
+	 */
+	private VertexConsumer getMesh(ChunkSectionLayer layer, float dx, float dy, float dz) {
+		VertexRecorder vertices = meshes.computeIfAbsent(layer, $ -> new SchematicMesh(switch (layer) {
 			case SOLID -> RenderTypes.solidMovingBlock();
 			case CUTOUT -> RenderTypes.cutoutMovingBlock();
-			case TRANSLUCENT -> RenderTypes.translucentMovingBlock();
-		}, $ -> new VertexRecorder());
+			case TRANSLUCENT -> PreviewRenderTypes.translucent();
+		}))
+			.vertices();
+		vertices.setOffset(dx, dy, dz);
+		return vertices;
+	}
+
+	/**
+	 * Frees the meshes' buffers on the GPU.
+	 */
+	@Override
+	public void close() {
+		meshes.values()
+			.forEach(SchematicMesh::close);
+		meshes.clear();
 	}
 
 	/**
 	 * Client-side view of the schematic for block tessellation: full bright, tinted by the biomes of the real level.
+	 *
+	 * @param tints gets the biome colors that are looked up
 	 */
 	private record RenderLevel(SchematicLevel schematic, BlockAndTintGetter level, Matrix4fc localToWorld,
-		BlockPos anchor) implements BlockAndTintGetter {
+		BlockPos anchor, List<Tint> tints) implements BlockAndTintGetter {
 		@Override
 		public CardinalLighting cardinalLighting() {
 			return level.cardinalLighting();
@@ -190,6 +258,15 @@ public class SchematicRenderer {
 
 		@Override
 		public int getBlockTint(BlockPos pos, ColorResolver color) {
+			int tint = tintAt(pos, color);
+			tints.add(new Tint(pos.asLong(), color, tint));
+			return tint;
+		}
+
+		/**
+		 * The biome color where the schematic's position is shown in the real level.
+		 */
+		int tintAt(BlockPos pos, ColorResolver color) {
 			Vector3f world = localToWorld.transformPosition(pos.getX() - anchor.getX() + .5f,
 				pos.getY() - anchor.getY() + .5f, pos.getZ() - anchor.getZ() + .5f, new Vector3f());
 			return level.getBlockTint(BlockPos.containing(world.x, world.y, world.z), color);

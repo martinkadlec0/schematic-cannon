@@ -3,6 +3,7 @@ package net.harou.schematiccannon.cannon;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
 
 import org.jetbrains.annotations.Nullable;
@@ -21,18 +22,24 @@ import net.fabricmc.fabric.api.transfer.v1.transaction.Transaction;
 import net.harou.schematiccannon.ModConfig;
 import net.harou.schematiccannon.foundation.MenuOpenData;
 import net.harou.schematiccannon.foundation.SyncedBlockEntity;
-import net.harou.schematiccannon.network.ConfigureSchematicannonPacket;
 import net.harou.schematiccannon.registry.ModBlockEntityTypes;
 import net.harou.schematiccannon.registry.ModDataComponents;
-import net.harou.schematiccannon.registry.ModItems;
+import net.harou.schematiccannon.schematic.EntityPlacement;
+import net.harou.schematiccannon.schematic.EntityPlacements;
+import net.harou.schematiccannon.schematic.FrozenBlocks;
 import net.harou.schematiccannon.schematic.ItemRequirement;
+import net.harou.schematiccannon.schematic.OrphanedSettles;
+import net.harou.schematiccannon.schematic.SchematicItem;
 import net.harou.schematiccannon.schematic.SchematicPrinter;
+import net.harou.schematiccannon.schematic.SettleQueue;
+import net.harou.schematiccannon.schematic.source.PlacementResult;
+import net.harou.schematiccannon.schematic.source.SchematicSource;
 import net.harou.schematiccannon.util.BlockHelper;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponentGetter;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.nbt.CompoundTag;
@@ -43,6 +50,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.ByIdMap;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.Containers;
@@ -51,16 +59,17 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.Bees;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SolidBucketItem;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BedPart;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
@@ -68,11 +77,21 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	implements ExtendedMenuProvider<MenuOpenData>, Clearable {
 
 	public static final int MAX_ANCHOR_DISTANCE = 256;
+	/** Ticks until a cannon waiting for items or gunpowder looks through the attached inventories again */
+	private static final int WAIT_RETRY_TICKS = 10;
+	/** Ticks between the packets of a cannon whose target moves on without a shot, see {@link #targetMoved} */
+	private static final int AIM_SYNC_TICKS = 10;
+	/** Targets a tick goes through at most while they need no shot, e.g. blocks that are already there */
+	private static final int MAX_SKIPS_PER_TICK = 1000;
 
 	// Inventory
 	public SchematicannonInventory inventory;
 
 	public boolean sendUpdate;
+	// The target moved on without anything else to tell clients: the cannon is skipping what is already built. Only
+	// its aim changes, which is synced now and then instead of every tick
+	private boolean targetMoved;
+	private int aimSyncCooldown;
 	// Sync
 	public boolean dontUpdateChecklist;
 
@@ -81,12 +100,38 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	public ItemStack missingItem;
 	public boolean positionNotLoaded;
 	// Paused because of missing items, fuel or chunks, not by the player
-	public boolean autoPaused;
+	private boolean autoPaused;
 	// The schematic the printer was loaded from
 	private ItemStack loadedBlueprint = ItemStack.EMPTY;
+	// Blocks are placed without updates and settled once the print is complete
+	private boolean frozenPrint;
+	// Where frozen shots of the print landed (saved); settled once the print is over, also when a restart doesn't
+	// resume it, so nothing stays frozen
+	private FrozenBlocks frozenPlaced = new FrozenBlocks();
+	// The schematic frozenPlaced belongs to (saved), so a resumed print keeps adding to it
+	private ItemStack frozenBlueprint = ItemStack.EMPTY;
+	// Positions to settle (saved), a limited number each tick
+	private final SettleQueue settleQueue = new SettleQueue(BlockHelper::settleSchematicBlock);
+	// A normal print placed blocks (saved): it skips their neighbor updates, which are sent once it is over
+	private boolean updatesPending;
+	// It also cleared blocks (saved), so the places it left empty are updated too
+	private boolean clearedBlocks;
+	// Positions whose neighbors are to update (saved), a limited number each tick
+	private final SettleQueue updateQueue = new SettleQueue(BlockHelper::updateSchematicNeighbors);
+	// A schematic the cannon gave back into its input slot because the output slot was full; it is not loaded again
+	// until it changes, e.g. when it is deployed again
+	private ItemStack returnedBlueprint = ItemStack.EMPTY;
+	// A schematic whose placement its source refused; checked again only once it is taken out (e.g. to move it) or
+	// replaced, as the check may be costly
+	private ItemStack rejectedBlueprint = ItemStack.EMPTY;
+	// Until the next shot, or the next try of a cannon waiting for items or gunpowder
 	private int printerCooldown;
-	private int skipsLeft;
-	private boolean blockSkipped;
+	// After no gunpowder was found in the attached inventories, until they are looked through again
+	private int fuelSearchCooldown;
+	// The current fluid waits for the blocks still in the air, see waitForLandingBlocks
+	private boolean waitingForBlocks;
+	// The current target waits for gunpowder
+	private boolean waitingForFuel;
 
 	public BlockPos previousTarget;
 	public List<LaunchedItem> flyingBlocks;
@@ -102,9 +147,7 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	public int blocksToPlace;
 
 	// Settings
-	public int replaceMode;
-	public boolean skipMissing;
-	public boolean replaceBlockEntities;
+	public SchematicannonOptions options = SchematicannonOptions.DEFAULT;
 
 	@Nullable
 	private List<BlockApiCache<Storage<ItemVariant>, Direction>> storageCaches;
@@ -119,9 +162,6 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 		inventory = new SchematicannonInventory(this);
 		statusMsg = "idle";
 		this.state = State.STOPPED;
-		replaceMode = SchematicannonOptions.DEFAULT.replaceMode;
-		skipMissing = SchematicannonOptions.DEFAULT.skipMissing;
-		replaceBlockEntities = SchematicannonOptions.DEFAULT.replaceBlockEntities;
 		checklist = new MaterialChecklist();
 		printer = new SchematicPrinter();
 	}
@@ -151,6 +191,19 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 
 	@Override
 	public void preRemoveSideEffects(BlockPos pos, BlockState state) {
+		// The cannon can't settle once it is gone, so the server takes over
+		settleFrozenPrint();
+		if (level instanceof ServerLevel serverLevel) {
+			queueNeighborUpdates();
+			if (!settleQueue.isEmpty()) {
+				OrphanedSettles.addSettles(serverLevel, settleQueue.positions());
+				settleQueue.clear();
+			}
+			if (!updateQueue.isEmpty()) {
+				OrphanedSettles.addUpdates(serverLevel, updateQueue.positions());
+				updateQueue.clear();
+			}
+		}
 		if (level != null)
 			Containers.dropContents(level, pos, inventory);
 	}
@@ -163,10 +216,22 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	@Override
 	protected void read(ValueInput input, boolean clientPacket) {
 		if (!clientPacket) {
-			NonNullList<ItemStack> items = NonNullList.withSize(inventory.getContainerSize(), ItemStack.EMPTY);
-			ContainerHelper.loadAllItems(input.childOrEmpty("Inventory"), items);
-			for (int i = 0; i < items.size(); i++)
-				inventory.setItem(i, items.get(i));
+			inventory.clearContent();
+			ContainerHelper.loadAllItems(input.childOrEmpty("Inventory"), inventory.getItems());
+			returnedBlueprint = input.read("ReturnedSchematic", ItemStack.OPTIONAL_CODEC)
+				.orElse(ItemStack.EMPTY);
+			frozenBlueprint = input.read("FrozenSchematic", ItemStack.OPTIONAL_CODEC)
+				.orElse(ItemStack.EMPTY);
+			frozenPlaced = input.read("FrozenBlocks", FrozenBlocks.CODEC)
+				.orElseGet(FrozenBlocks::new);
+			settleQueue.clear();
+			input.read("SettleQueue", Codec.LONG_STREAM)
+				.ifPresent(settleQueue::addAll);
+			updatesPending = input.getBooleanOr("UpdatesPending", false);
+			clearedBlocks = input.getBooleanOr("ClearedBlocks", false);
+			updateQueue.clear();
+			input.read("UpdateQueue", Codec.LONG_STREAM)
+				.ifPresent(updateQueue::addAll);
 		}
 
 		// Gui information
@@ -183,11 +248,8 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			.orElse(null);
 
 		// Settings
-		SchematicannonOptions options = input.read("Options", SchematicannonOptions.CODEC)
+		options = input.read("Options", SchematicannonOptions.CODEC)
 			.orElse(SchematicannonOptions.DEFAULT);
-		replaceMode = options.replaceMode;
-		skipMissing = options.skipMissing;
-		replaceBlockEntities = options.replaceBlockEntities;
 
 		// Printer & Flying Blocks
 		if (clientPacket)
@@ -234,10 +296,21 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	@Override
 	protected void write(ValueOutput output, boolean clientPacket) {
 		if (!clientPacket) {
-			NonNullList<ItemStack> items = NonNullList.withSize(inventory.getContainerSize(), ItemStack.EMPTY);
-			for (int i = 0; i < items.size(); i++)
-				items.set(i, inventory.getItem(i));
-			ContainerHelper.saveAllItems(output.child("Inventory"), items);
+			ContainerHelper.saveAllItems(output.child("Inventory"), inventory.getItems());
+			output.store("ReturnedSchematic", ItemStack.OPTIONAL_CODEC, returnedBlueprint);
+			// Also before the first frozen shot landed, so a resumed print is recognised
+			if (!frozenBlueprint.isEmpty())
+				output.store("FrozenSchematic", ItemStack.OPTIONAL_CODEC, frozenBlueprint);
+			if (!frozenPlaced.isEmpty())
+				output.store("FrozenBlocks", FrozenBlocks.CODEC, frozenPlaced);
+			if (!settleQueue.isEmpty())
+				output.store("SettleQueue", Codec.LONG_STREAM, settleQueue.positions());
+			if (updatesPending)
+				output.putBoolean("UpdatesPending", true);
+			if (clearedBlocks)
+				output.putBoolean("ClearedBlocks", true);
+			if (!updateQueue.isEmpty())
+				output.store("UpdateQueue", Codec.LONG_STREAM, updateQueue.positions());
 		}
 
 		// Gui information
@@ -253,8 +326,7 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			output.store("MissingItem", ItemStack.CODEC, missingItem);
 
 		// Settings
-		output.store("Options", SchematicannonOptions.CODEC,
-			new SchematicannonOptions(replaceMode, skipMissing, replaceBlockEntities));
+		output.store("Options", SchematicannonOptions.CODEC, options);
 
 		// Printer & Flying Blocks
 		if (clientPacket)
@@ -262,7 +334,7 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 
 		ValueOutput.ValueOutputList flyingBlocksOutput = output.childrenList("FlyingBlocks");
 		for (LaunchedItem b : flyingBlocks)
-			b.write(flyingBlocksOutput.addChild());
+			b.write(flyingBlocksOutput.addChild(), clientPacket);
 
 		output.putFloat("DefaultYaw", defaultYaw);
 	}
@@ -276,38 +348,58 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			return;
 
 		checkBlueprint();
+		// A stopped print is over once its shots still in the air have landed; started again before that, it goes on
+		// where it was
+		if (state == State.STOPPED && printer.isLoaded() && flyingBlocks.isEmpty())
+			resetPrinter();
 
-		// Update Fuel and Paper
-		tickPaperPrinter();
+		if (printer.isLoaded())
+			tickPaperPrinter();
+		else
+			loadBlueprint();
+		// After the printer was set up, which may resume a frozen print
+		tickSettling();
+		if (fuelSearchCooldown > 0)
+			fuelSearchCooldown--;
 		if (state != State.STOPPED)
 			refillFuelIfPossible();
 
 		// Update Printer
-		skipsLeft = 1000;
-		blockSkipped = true;
-
-		while (blockSkipped && skipsLeft-- > 0)
-			tickPrinter();
+		int skipsLeft = MAX_SKIPS_PER_TICK;
+		while (skipsLeft-- > 0 && tickPrinter()) {
+			// The target needed no shot, on to the next
+		}
 
 		schematicProgress = 0;
 		if (blocksToPlace > 0)
 			schematicProgress = (float) blocksPlaced / blocksToPlace;
 
 		// Update Client block entity
+		if (targetMoved && aimSyncCooldown-- <= 0)
+			sendUpdate = true;
 		if (sendUpdate) {
 			sendUpdate = false;
+			targetMoved = false;
+			aimSyncCooldown = AIM_SYNC_TICKS;
 			sendData();
 		}
 	}
 
 	/**
-	 * Stops printing when the schematic was taken out or replaced by another one.
+	 * Stops printing when the schematic was taken out or replaced by another one. The print is over once its shots
+	 * still in the air have landed, see {@link #tick} and {@link #resetPrinter}.
 	 */
 	protected void checkBlueprint() {
 		ItemStack blueprint = inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT);
 		if (blueprint.isEmpty()) {
-			if (printer.isLoaded())
-				resetPrinter();
+			// Putting it back in loads it again, e.g. to print a returned schematic once more or check a placement again
+			rejectedBlueprint = ItemStack.EMPTY;
+			returnedBlueprint = ItemStack.EMPTY;
+			// Nothing to compare the world with any more, e.g. the schematic couldn't be loaded again after a restart
+			if (!printer.isLoaded()) {
+				updatesPending = false;
+				clearedBlocks = false;
+			}
 			boolean keepStatus = statusMsg.equals("finished") || statusMsg.equals("schematicErrored")
 				|| statusMsg.equals("schematicExpired");
 			if (state != State.STOPPED || !statusMsg.equals("idle") && !keepStatus) {
@@ -319,68 +411,73 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			}
 			return;
 		}
-		if (printer.isLoaded() && !ItemStack.matches(blueprint, loadedBlueprint)) {
-			resetPrinter();
+		if (printer.isLoaded() && !SchematicItem.isSame(blueprint, loadedBlueprint)) {
+			if (state != State.STOPPED)
+				sendUpdate = true;
 			state = State.STOPPED;
 			autoPaused = false;
 		}
 	}
 
-	protected void tickPrinter() {
+	/**
+	 * Loads the inserted schematic into the printer, unless the cannon has dealt with this very stack before.
+	 */
+	private void loadBlueprint() {
 		ItemStack blueprint = inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT);
-		blockSkipped = false;
+		if (!blueprint.isEmpty() && !SchematicItem.isSame(blueprint, returnedBlueprint)
+			&& !SchematicItem.isSame(blueprint, rejectedBlueprint))
+			initializePrinter(blueprint);
+	}
+
+	/**
+	 * Moves on to the next target and fires at it, or waits for what the shot still needs.
+	 *
+	 * @return whether the target was skipped as it needs no shot, so the next one can follow within the same tick
+	 */
+	protected boolean tickPrinter() {
+		ItemStack blueprint = inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT);
 		if (blueprint.isEmpty())
-			return;
+			return false;
 
 		// Skip if not Active
-		if (state == State.STOPPED) {
-			if (printer.isLoaded())
-				resetPrinter();
-			return;
-		}
+		if (state == State.STOPPED)
+			return false;
 
 		// Paused by the player; automatic pauses keep checking whether they can resume
 		if (state == State.PAUSED && !autoPaused)
-			return;
+			return false;
 
 		if (!printer.isLoaded())
-			return;
+			return false;
 
 		// Cooldown from last shot
 		if (printerCooldown > 0) {
 			printerCooldown--;
-			return;
-		}
-
-		// Check Fuel
-		if (remainingFuel <= 0) {
-			refillFuelIfPossible();
-			if (remainingFuel <= 0) {
-				autoPause("noGunpowder");
-				return;
-			}
+			return false;
 		}
 
 		// Update Target
-		if (missingItem == null && !positionNotLoaded) {
+		if (missingItem == null && !positionNotLoaded && !waitingForBlocks && !waitingForFuel) {
 			if (!printer.advanceCurrentPos()) {
-				finishedPrinting();
-				return;
+				// Settling a frozen print needs all blocks to have landed
+				if (flyingBlocks.isEmpty())
+					finishedPrinting();
+				return false;
 			}
-			sendUpdate = true;
+			targetMoved = true;
 		}
+		if (waitForLandingBlocks())
+			return false;
 
 		// Check block; positions outside the build height can never be loaded
 		BlockPos currentTarget = printer.getCurrentTarget();
 		if (level.isOutsideBuildHeight(currentTarget) || !level.getWorldBorder()
-			.isWithinBounds(currentTarget)) {
-			blockSkipped = true;
-			return;
-		}
+			.isWithinBounds(currentTarget))
+			return true;
 		if (!level.isLoaded(currentTarget)) {
 			positionNotLoaded = true;
 			autoPause("targetNotLoaded");
-			return;
+			return false;
 		}
 		if (positionNotLoaded) {
 			positionNotLoaded = false;
@@ -389,60 +486,119 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 
 		// Get item requirement
 		ItemRequirement requirement = printer.getCurrentRequirement();
-		if (requirement.isInvalid() || !printer.shouldPlaceCurrent(level, this::shouldPlace)) {
+		// Fluids skip the block rules (they only fill air or waterlog a block already there), but not the distance
+		if (requirement.isInvalid() || !printer.shouldPlaceCurrent(level, this::shouldPlace)
+			|| printer.isPrintingFluids() && isNextToCannon(printer.getCurrentTarget())) {
 			if (!statusMsg.equals("searching")) {
 				statusMsg = "searching";
 				sendUpdate = true;
 			}
-			blockSkipped = true;
 			// The block we waited for is not needed anymore, e.g. it was placed by hand
+			waitingForFuel = false;
 			if (missingItem != null) {
 				missingItem = null;
 				resume();
 			}
-			return;
+			return true;
 		}
+
+		// Check fuel, only for a shot that is fired, so a print can finish on its last gunpowder. The target is kept.
+		if (remainingFuel <= 0) {
+			refillFuelIfPossible();
+			if (remainingFuel <= 0) {
+				waitingForFuel = true;
+				autoPause("noGunpowder");
+				printerCooldown = WAIT_RETRY_TICKS;
+				return false;
+			}
+		}
+		waitingForFuel = false;
 
 		// Find item
 		List<ItemRequirement.StackRequirement> requiredItems = requirement.getRequiredItems();
+		List<ItemStack> taken = new ArrayList<>();
 		if (!requirement.isEmpty()) {
-			ItemRequirement.StackRequirement missing = grabItemsFromAttachedInventories(requiredItems);
+			ItemRequirement.StackRequirement missing = grabItemsFromAttachedInventories(requiredItems, taken);
 			if (missing != null) {
-				if (skipMissing) {
+				if (options.skipMissing()) {
 					statusMsg = "skipping";
-					blockSkipped = true;
 					if (missingItem != null) {
 						missingItem = null;
 						resume();
 					}
-					return;
+					return true;
 				}
 
 				if (missingItem == null || !ItemStack.matches(missingItem, missing.stack))
 					sendUpdate = true;
 				missingItem = missing.stack;
 				autoPause("missingBlock");
-				return;
+				// Looking through the attached inventories is costly, so not again right away
+				printerCooldown = WAIT_RETRY_TICKS;
+				return false;
 			}
 		}
 
 		// Success
 		resume();
 		ItemStack icon = requirement.isEmpty() || requiredItems.isEmpty() ? ItemStack.EMPTY : requiredItems.get(0).stack;
-		printer.handleCurrentTarget((target, blockState, blockEntity) -> {
-			// Launch block
-			statusMsg = blockState.getBlock() != Blocks.AIR ? "placing" : "clearing";
-			launchBlock(target, icon, blockState, BlockHelper.prepareBlockEntityData(level, blockState, blockEntity));
-		}, (target, entity) -> {
-			// Launch entity
-			statusMsg = "placing";
-			launchEntity(target, icon, entity);
-		});
+		BlockPos target = printer.getCurrentTarget();
+		statusMsg = "placing";
+		if (printer.isPrintingEntities()) {
+			// The item couldn't be used, e.g. its stored mob can't be recreated: skipped like a block that can't be
+			// placed, without a shot
+			if (!launchSchematicEntity(target, icon, printer.getCurrentEntity(), taken)) {
+				statusMsg = "skipping";
+				return true;
+			}
+		} else if (printer.isPrintingFluids()) {
+			LaunchedItem.ForBlockState fluid = new LaunchedItem.ForBlockState(getBlockPos(), target, icon,
+				printer.getCurrentBlockState(), null, frozenPrint);
+			fluid.fluid = true;
+			flyingBlocks.add(fluid);
+			blocksPlaced++;
+			playFiringSound();
+			taken.forEach(used -> giveBack(leftover(used)));
+		} else {
+			BlockState blockState = BlockHelper.setZeroAge(printer.getCurrentBlockState());
+			if (blockState.getBlock() == Blocks.AIR)
+				statusMsg = "clearing";
+			launchBlock(target, icon, blockState,
+				BlockHelper.prepareBlockEntityData(level, blockState, printer.getCurrentBlockEntity()));
+			taken.forEach(used -> giveBack(leftover(used)));
+		}
 
 		printerCooldown = ModConfig.get().schematicannonDelay;
 		remainingFuel -= 1;
 		sendUpdate = true;
 		missingItem = null;
+		return false;
+	}
+
+	/**
+	 * Fires the schematic's entity, or the one its {@link EntityPlacement} makes of the items taken for it.
+	 *
+	 * @return false if the placement could not create its entity; the items are given back
+	 */
+	private boolean launchSchematicEntity(BlockPos target, ItemStack icon, Entity entity, List<ItemStack> taken) {
+		EntityPlacement placement = EntityPlacements.find(entity);
+		if (placement == null) {
+			launchEntity(target, icon, entity);
+			return true;
+		}
+		// Everything taken for the requirement, maybe from several stacks, as one stack
+		ItemStack consumed = taken.isEmpty() ? ItemStack.EMPTY : taken.get(0)
+			.copyWithCount(taken.stream()
+				.mapToInt(ItemStack::getCount)
+				.sum());
+		Entity created = placement.create((ServerLevel) level, consumed, entity);
+		if (created == null) {
+			taken.forEach(this::giveBack);
+			return false;
+		}
+		launchEntity(target, consumed.copyWithCount(1), created);
+		giveBack(placement.remainder(consumed));
+		return true;
 	}
 
 	public int getShotsPerGunpowder() {
@@ -469,21 +625,72 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			return;
 		}
 
+		// Without a size it was never set up, e.g. put into the cannon by a command; or its source is gone (its mod was
+		// removed): it stays in the cannon as it is
+		Vec3i storedSize = blueprint.get(ModDataComponents.SCHEMATIC_BOUNDS);
+		if (!SchematicItem.isValid(blueprint)) {
+			stop("schematicInvalid");
+			return;
+		}
+
+		SchematicSource source = SchematicItem.getSource(blueprint);
+		BoundingBox box = SchematicItem.getWorldBounds(blueprint, storedSize);
+		// A check that looks at the world could load or generate chunks, so it waits until the whole area is loaded
+		boolean checkReadsWorld = source.placementCheckReadsWorld(blueprint);
+		if (checkReadsWorld && !BlockHelper.isLoaded(level, box)) {
+			stop("targetNotLoaded");
+			return;
+		}
+
 		// Load blocks into reader
 		printer.loadSchematic(blueprint, level, true);
 
 		if (printer.isErrored() || printer.isWorldEmpty()) {
 			state = State.STOPPED;
 			statusMsg = printer.isErrored() ? "schematicErrored" : "schematicExpired";
-			inventory.setItem(SchematicannonInventory.SCHEMATIC_INPUT, ItemStack.EMPTY);
-			outputEmptySchematic();
+			returnSchematic(blueprint);
 			printer.resetSchematic();
 			sendUpdate = true;
 			return;
 		}
 
+		// The stored size may be outdated, e.g. after the file was uploaded again under the same name: the loaded
+		// schematic is what gets printed, so its real size is checked
+		Vec3i size = printer.getSchematicSize();
+		if (!size.equals(storedSize)) {
+			blueprint.set(ModDataComponents.SCHEMATIC_BOUNDS, size);
+			setChanged();
+			box = SchematicItem.getWorldBounds(blueprint, size);
+			if (checkReadsWorld && !BlockHelper.isLoaded(level, box)) {
+				printer.resetSchematic();
+				stop("targetNotLoaded");
+				return;
+			}
+		}
+		PlacementResult placement = source.validatePlacement((ServerLevel) level, blueprint, box);
+		// The reason is shown while placing the schematic, see SchematicSyncPacket
+		if (!placement.isValid()) {
+			printer.resetSchematic();
+			rejectedBlueprint = blueprint.copy();
+			stop("invalidPlacement");
+			return;
+		}
+
+		// Frozen blocks of another schematic, e.g. of a print a restart didn't resume, are settled now; those of this
+		// one only when the print is over
+		if (!SchematicItem.isSame(blueprint, frozenBlueprint))
+			settleFrozenPrint();
+		// A frozen print that goes on after a restart. After a crash the world may hold blocks of it the cannon has no
+		// record of (chunks are saved at different times): it skips them as built and never settles them. The neighbor
+		// updates of a normal print at least start their fluids and redstone.
+		else
+			updatesPending = true;
 		loadedBlueprint = blueprint.copy();
+		frozenPrint = SchematicItem.isFrozenPrint(blueprint);
+		frozenBlueprint = frozenPrint ? blueprint.copy() : ItemStack.EMPTY;
 		missingItem = null;
+		waitingForBlocks = false;
+		waitingForFuel = false;
 		autoPaused = false;
 		state = State.PAUSED;
 		statusMsg = "ready";
@@ -492,9 +699,17 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	private void stop(String status) {
-		if (state == State.STOPPED && statusMsg.equals(status))
-			return;
-		state = State.STOPPED;
+		if (state != State.STOPPED || !statusMsg.equals(status))
+			setState(State.STOPPED, status);
+	}
+
+	/**
+	 * Starts, pauses or stops the print, e.g. as the player asks.
+	 *
+	 * @param status shown in the cannon's screen
+	 */
+	public void setState(State state, String status) {
+		this.state = state;
 		autoPaused = false;
 		statusMsg = status;
 		sendUpdate = true;
@@ -518,29 +733,85 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	/**
-	 * Adds to the empty schematics in the output slot, or drops the schematic when the slot is full or holds something else.
+	 * Replaces the schematic in the input slot with what its source gives back once it is done (by default an empty
+	 * schematic). It goes to the output slot, or stays in the input slot when the output slot holds something else, so
+	 * it is never dropped.
 	 */
-	private void outputEmptySchematic() {
-		ItemStack emptySchematic = new ItemStack(ModItems.EMPTY_SCHEMATIC);
+	private void returnSchematic(ItemStack blueprint) {
+		ItemStack printed = SchematicItem.getSource(blueprint)
+			.afterPrinting(blueprint);
+		if (tryOutput(printed)) {
+			inventory.setItem(SchematicannonInventory.SCHEMATIC_INPUT, ItemStack.EMPTY);
+			returnedBlueprint = ItemStack.EMPTY;
+		} else {
+			inventory.setItem(SchematicannonInventory.SCHEMATIC_INPUT, printed);
+			returnedBlueprint = printed.copy();
+		}
+	}
+
+	/**
+	 * Adds the stack to the output slot if it is empty or holds the same item with room left.
+	 */
+	private boolean tryOutput(ItemStack stack) {
+		if (stack.isEmpty())
+			return true;
 		ItemStack output = inventory.getItem(SchematicannonInventory.SCHEMATIC_OUTPUT);
-		if (output.isEmpty())
-			inventory.setItem(SchematicannonInventory.SCHEMATIC_OUTPUT, emptySchematic);
-		else if (ItemStack.isSameItemSameComponents(output, emptySchematic) && output.getCount() < output.getMaxStackSize()) {
-			output.grow(1);
+		if (output.isEmpty()) {
+			inventory.setItem(SchematicannonInventory.SCHEMATIC_OUTPUT, stack);
+			return true;
+		}
+		if (ItemStack.isSameItemSameComponents(output, stack)
+			&& output.getCount() + stack.getCount() <= output.getMaxStackSize()) {
+			output.grow(stack.getCount());
 			inventory.setChanged();
-		} else
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Puts items back into the attached inventories, e.g. what is left of an item used for an entity. Drops what does
+	 * not fit.
+	 */
+	private void giveBack(ItemStack stack) {
+		if (stack.isEmpty())
+			return;
+		long remaining = stack.getCount();
+		try (Transaction transaction = Transaction.openOuter()) {
+			for (Storage<ItemVariant> storage : getAttachedStorages()) {
+				remaining -= storage.insert(ItemVariant.of(stack), remaining, transaction);
+				if (remaining <= 0)
+					break;
+			}
+			transaction.commit();
+		}
+		if (remaining > 0)
 			Containers.dropItemStack(level, worldPosition.getX() + .5, worldPosition.getY() + 1, worldPosition.getZ() + .5,
-				emptySchematic);
+				stack.copyWithCount((int) remaining));
+	}
+
+	/**
+	 * What an item used for a block or fluid leaves behind: the empty bucket, or a modded fluid's own container.
+	 */
+	private static ItemStack leftover(ItemStack used) {
+		ItemStackTemplate remainder = used.getItem()
+			.getCraftingRemainder();
+		if (remainder != null)
+			return remainder.create()
+				.copyWithCount(used.getCount());
+		// A powder snow bucket has no remainder, vanilla hands the bucket back when the snow is placed
+		return used.getItem() instanceof SolidBucketItem ? new ItemStack(Items.BUCKET, used.getCount()) : ItemStack.EMPTY;
 	}
 
 	/**
 	 * Takes all required items from the attached inventories, or nothing if one of them is missing.
 	 *
+	 * @param taken receives the stacks that were taken
 	 * @return the first requirement that could not be satisfied, or null if the items were taken
 	 */
 	@Nullable
 	protected ItemRequirement.StackRequirement grabItemsFromAttachedInventories(
-		List<ItemRequirement.StackRequirement> requiredItems) {
+		List<ItemRequirement.StackRequirement> requiredItems, List<ItemStack> taken) {
 		List<Storage<ItemVariant>> storages = getAttachedStorages();
 		try (Transaction transaction = Transaction.openOuter()) {
 			for (ItemRequirement.StackRequirement required : requiredItems) {
@@ -550,10 +821,12 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 					for (Storage<ItemVariant> storage : storages) {
 						if (needed <= 0)
 							break;
-						needed -= extractMatching(storage, required::matches, plain, needed, transaction);
+						needed -= extractMatching(storage, required::matches, plain, needed, transaction, taken);
 					}
-				if (needed > 0)
+				if (needed > 0) {
+					taken.clear();
 					return required;
+				}
 			}
 			transaction.commit();
 			return null;
@@ -561,13 +834,16 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	private static long extractMatching(Storage<ItemVariant> storage, Predicate<ItemStack> predicate, boolean plain,
-		long maxAmount, Transaction transaction) {
+		long maxAmount, Transaction transaction, List<ItemStack> taken) {
 		long extracted = 0;
 		for (StorageView<ItemVariant> view : storage.nonEmptyViews()) {
 			ItemVariant resource = view.getResource();
 			if (resource.hasComponents() == plain || hasContents(resource) || !predicate.test(resource.toStack()))
 				continue;
-			extracted += view.extract(resource, maxAmount - extracted, transaction);
+			long amount = view.extract(resource, maxAmount - extracted, transaction);
+			if (amount > 0)
+				taken.add(resource.toStack((int) amount));
+			extracted += amount;
 			if (extracted >= maxAmount)
 				break;
 		}
@@ -589,10 +865,10 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	public void finishedPrinting() {
-		if (replaceMode == ConfigureSchematicannonPacket.Option.REPLACE_EMPTY.ordinal())
+		settleFrozenPrint();
+		if (options.replaceMode() == ReplaceMode.REPLACE_EMPTY)
 			printer.sendBlockUpdates(level);
-		inventory.setItem(SchematicannonInventory.SCHEMATIC_INPUT, ItemStack.EMPTY);
-		outputEmptySchematic();
+		returnSchematic(inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT));
 		state = State.STOPPED;
 		autoPaused = false;
 		statusMsg = "finished";
@@ -601,21 +877,79 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 		sendUpdate = true;
 	}
 
+	/**
+	 * Ends a frozen print, also when it stops halfway: what it placed is settled over the next ticks, see
+	 * {@link #tickSettling}. All its shots have landed by then, so the blocks settle with everything in place.
+	 */
+	private void settleFrozenPrint() {
+		frozenPrint = false;
+		frozenBlueprint = ItemStack.EMPTY;
+		settleQueue.addAll(frozenPlaced.positions());
+		frozenPlaced.clear();
+	}
+
+	/**
+	 * Ends a normal print, also when it stops halfway: the neighbors of its blocks are updated over the next ticks, see
+	 * {@link #tickSettling}. What it placed is not remembered: every block of the world that is the schematic's gets
+	 * the update, which changes nothing for those that were there before. All its shots have landed by then.
+	 */
+	private void queueNeighborUpdates() {
+		if (updatesPending && printer.isLoaded() && !printer.isErrored())
+			updateQueue.addAll(printer.matchingPositions(level, clearedBlocks));
+		updatesPending = false;
+		clearedBlocks = false;
+	}
+
+	/**
+	 * Runs the updates prints skipped, a limited number of blocks per tick, see {@link SettleQueue}.
+	 */
+	private void tickSettling() {
+		// A frozen print that can't be resumed is over too: after a restart its schematic was taken out, its placement
+		// rejected, or it is not valid any more (e.g. the mod of its source was removed). While its schematic is still
+		// in the cannon, e.g. waiting for its area to load, it may. Shots saved in the air land first.
+		if (!frozenPrint && !frozenPlaced.isEmpty() && flyingBlocks.isEmpty()) {
+			ItemStack inserted = inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT);
+			boolean mayResume = SchematicItem.isValid(inserted) && SchematicItem.isSame(inserted, frozenBlueprint)
+				&& !SchematicItem.isSame(inserted, rejectedBlueprint) && !SchematicItem.isSame(inserted, returnedBlueprint);
+			if (!mayResume)
+				settleFrozenPrint();
+		}
+		// The queues are saved with the cannon: a stale one would go through the same blocks again after every restart
+		if (!settleQueue.isEmpty() && settleQueue.tick(level))
+			setChanged();
+		if (!updateQueue.isEmpty() && updateQueue.tick(level))
+			setChanged();
+	}
+
+	/**
+	 * Ends the print. Called once its shots have landed (a cannon that is broken loses them), as what the print skipped
+	 * is made up for now: a block landing later would find its neighbors reacting already, e.g. water flowing through
+	 * the gap it was to close.
+	 */
 	protected void resetPrinter() {
+		settleFrozenPrint();
+		queueNeighborUpdates();
 		printer.resetSchematic();
 		missingItem = null;
 		positionNotLoaded = false;
+		waitingForBlocks = false;
+		waitingForFuel = false;
 		sendUpdate = true;
 		schematicProgress = 0;
 		blocksPlaced = 0;
 		blocksToPlace = 0;
 	}
 
+	/** The cannon never builds this close to itself */
+	private boolean isNextToCannon(BlockPos pos) {
+		return pos.closerThan(getBlockPos(), 2f);
+	}
+
 	protected boolean shouldPlace(BlockPos pos, BlockState state, BlockEntity be, BlockState toReplace,
 		BlockState toReplaceOther, boolean isNormalCube) {
-		if (pos.closerThan(getBlockPos(), 2f))
+		if (isNextToCannon(pos))
 			return false;
-		if (!replaceBlockEntities
+		if (!options.replaceBlockEntities()
 			&& (toReplace.hasBlockEntity() || (toReplaceOther != null && toReplaceOther.hasBlockEntity())))
 			return false;
 
@@ -623,19 +957,24 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			return false;
 
 		boolean placingAir = state.isAir();
+		boolean replacesSolid = toReplace.isRedstoneConductor(level, pos)
+			|| toReplaceOther != null && toReplaceOther.isRedstoneConductor(level, pos);
+		return switch (options.replaceMode()) {
+		case DONT_REPLACE -> !placingAir && !replacesSolid;
+		case REPLACE_SOLID -> !placingAir && (isNormalCube || !replacesSolid);
+		case REPLACE_ANY -> !placingAir;
+		case REPLACE_EMPTY -> true;
+		};
+	}
 
-		if (replaceMode == 3)
-			return true;
-		if (replaceMode == 2 && !placingAir)
-			return true;
-		if (replaceMode == 1 && (isNormalCube || (!toReplace.isRedstoneConductor(level, pos)
-			&& (toReplaceOther == null || !toReplaceOther.isRedstoneConductor(level, pos)))) && !placingAir)
-			return true;
-		if (replaceMode == 0 && !toReplace.isRedstoneConductor(level, pos)
-			&& (toReplaceOther == null || !toReplaceOther.isRedstoneConductor(level, pos)) && !placingAir)
-			return true;
-
-		return false;
+	/**
+	 * Fluids wait until every block fired before them has landed. Shots fly longer the farther they go, so a fluid
+	 * fired after the last wall block could otherwise land first and flow out through the gap still in the air.
+	 */
+	private boolean waitForLandingBlocks() {
+		waitingForBlocks = printer.isPrintingFluids() && flyingBlocks.stream()
+			.anyMatch(launched -> launched instanceof LaunchedItem.ForBlockState block && !block.fluid);
+		return waitingForBlocks;
 	}
 
 	protected boolean shouldIgnoreBlockState(BlockState state, BlockEntity be) {
@@ -650,17 +989,27 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			return false;
 
 		// Block doesn't need to be placed twice (Doors, beds, double plants)
-		if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
-			&& state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER)
-			return true;
-		if (state.hasProperty(BlockStateProperties.BED_PART)
-			&& state.getValue(BlockStateProperties.BED_PART) == BedPart.HEAD)
-			return true;
-		return false;
+		return BlockHelper.isPlacedByOtherHalf(state);
 	}
 
 	protected void tickFlyingBlocks() {
-		flyingBlocks.removeIf(b -> b.update(level));
+		flyingBlocks.removeIf(launched -> {
+			if (!launched.update(level))
+				return false;
+			// Landed; frozen blocks are remembered for settling, if they were placed (a fluid may not fit any more)
+			if (launched instanceof LaunchedItem.ForBlockState block && block.placed) {
+				if (block.frozen)
+					frozenPlaced.add(block.target);
+				// Those of a normal print get their neighbor update once it is over
+				else {
+					updatesPending = true;
+					clearedBlocks |= block.state.isAir();
+				}
+			}
+			// Saved with the cannon: a restart would land the shot again, or leave its block frozen for good
+			setChanged();
+			return true;
+		});
 	}
 
 	protected void refillFuelIfPossible() {
@@ -678,6 +1027,9 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 			gunpowder.shrink(1);
 			inventory.setChanged();
 		} else {
+			// Looking through the attached inventories is costly, so not every tick while there is none
+			if (fuelSearchCooldown > 0)
+				return;
 			boolean externalGunpowderFound = false;
 			try (Transaction transaction = Transaction.openOuter()) {
 				for (Storage<ItemVariant> storage : getAttachedStorages()) {
@@ -688,8 +1040,10 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 					}
 				}
 			}
-			if (!externalGunpowderFound)
+			if (!externalGunpowderFound) {
+				fuelSearchCooldown = WAIT_RETRY_TICKS;
 				return;
+			}
 		}
 
 		remainingFuel += getShotsPerGunpowder();
@@ -702,16 +1056,9 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	protected void tickPaperPrinter() {
-		ItemStack blueprint = inventory.getItem(SchematicannonInventory.SCHEMATIC_INPUT);
 		ItemStack paper = inventory.getItem(SchematicannonInventory.BOOK_INPUT);
 		ItemStack output = inventory.getItem(SchematicannonInventory.BOOK_OUTPUT);
 		boolean outputFull = output.getCount() >= output.getMaxStackSize() && !output.isEmpty();
-
-		if (!printer.isLoaded()) {
-			if (!blueprint.isEmpty())
-				initializePrinter(blueprint);
-			return;
-		}
 
 		if (paper.isEmpty() || outputFull) {
 			if (bookPrintingProgress != 0)
@@ -743,7 +1090,7 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	protected void launchBlock(BlockPos target, ItemStack stack, BlockState state, @Nullable CompoundTag data) {
 		if (!state.isAir())
 			blocksPlaced++;
-		flyingBlocks.add(new LaunchedItem.ForBlockState(this.getBlockPos(), target, stack, state, data));
+		flyingBlocks.add(new LaunchedItem.ForBlockState(this.getBlockPos(), target, stack, state, data, frozenPrint));
 		playFiringSound();
 	}
 
@@ -773,57 +1120,82 @@ public class SchematicannonBlockEntity extends SyncedBlockEntity
 	}
 
 	public void updateChecklist() {
-		checklist.required.clear();
-		checklist.blocksNotLoaded = false;
+		checklist.clear();
 
 		if (printer.isLoaded() && !printer.isErrored()) {
 			blocksToPlace = blocksPlaced;
 			blocksToPlace += printer.markAllBlockRequirements(checklist, level, this::shouldPlace);
-			printer.markAllEntityRequirements(checklist);
+			printer.markAllEntityRequirements(checklist, level);
 		}
 
-		checklist.gathered.clear();
 		for (Storage<ItemVariant> storage : getAttachedStorages())
 			for (StorageView<ItemVariant> view : storage.nonEmptyViews())
 				if (!hasContents(view.getResource()))
 					checklist.collect(view.getResource()
-					.toStack((int) Math.min(Integer.MAX_VALUE, view.getAmount())));
+						.toStack((int) Math.min(Integer.MAX_VALUE, view.getAmount())));
 		sendUpdate = true;
 	}
 
 	@Override
 	protected void applyImplicitComponents(DataComponentGetter componentInput) {
-		SchematicannonOptions options = componentInput.getOrDefault(ModDataComponents.SCHEMATICANNON_OPTIONS,
-			SchematicannonOptions.DEFAULT);
-		replaceMode = options.replaceMode;
-		skipMissing = options.skipMissing;
-		replaceBlockEntities = options.replaceBlockEntities;
+		options = componentInput.getOrDefault(ModDataComponents.SCHEMATICANNON_OPTIONS, SchematicannonOptions.DEFAULT);
 	}
 
 	@Override
 	protected void collectImplicitComponents(DataComponentMap.Builder components) {
-		components.set(ModDataComponents.SCHEMATICANNON_OPTIONS,
-			new SchematicannonOptions(replaceMode, skipMissing, replaceBlockEntities));
+		components.set(ModDataComponents.SCHEMATICANNON_OPTIONS, options);
 	}
 
 	public enum State {
 		STOPPED, PAUSED, RUNNING
 	}
 
-	public record SchematicannonOptions(int replaceMode, boolean skipMissing, boolean replaceBlockEntities) {
-		public static final SchematicannonOptions DEFAULT = new SchematicannonOptions(2, true, false);
+	/**
+	 * What the cannon may replace with the schematic's blocks. Saved and sent by its position in this list.
+	 */
+	public enum ReplaceMode {
+		/** Nothing solid */
+		DONT_REPLACE,
+		/** Solid blocks only with solid blocks */
+		REPLACE_SOLID,
+		/** Any block with any block */
+		REPLACE_ANY,
+		/** Any block, also with the schematic's air: what is in its way is cleared */
+		REPLACE_EMPTY;
+
+		private static final IntFunction<ReplaceMode> BY_ID =
+			ByIdMap.continuous(ReplaceMode::ordinal, values(), ByIdMap.OutOfBoundsStrategy.ZERO);
+	}
+
+	public record SchematicannonOptions(ReplaceMode replaceMode, boolean skipMissing, boolean replaceBlockEntities) {
+		/** Missing blocks pause the print instead of being left out, so a build with gaps never counts as finished */
+		public static final SchematicannonOptions DEFAULT =
+			new SchematicannonOptions(ReplaceMode.REPLACE_ANY, false, false);
 
 		public static final Codec<SchematicannonOptions> CODEC = RecordCodecBuilder.create(i -> i.group(
-			Codec.intRange(0, 3).fieldOf("replace_mode").forGetter(SchematicannonOptions::replaceMode),
+			Codec.intRange(0, 3).xmap(ReplaceMode.BY_ID::apply, ReplaceMode::ordinal).fieldOf("replace_mode")
+				.forGetter(SchematicannonOptions::replaceMode),
 			Codec.BOOL.fieldOf("skip_missing").forGetter(SchematicannonOptions::skipMissing),
 			Codec.BOOL.fieldOf("replace_block_entities").forGetter(SchematicannonOptions::replaceBlockEntities)
 		).apply(i, SchematicannonOptions::new));
 
 		public static final StreamCodec<ByteBuf, SchematicannonOptions> STREAM_CODEC = StreamCodec.composite(
-			ByteBufCodecs.INT, SchematicannonOptions::replaceMode,
+			ByteBufCodecs.INT.map(ReplaceMode.BY_ID::apply, ReplaceMode::ordinal), SchematicannonOptions::replaceMode,
 			ByteBufCodecs.BOOL, SchematicannonOptions::skipMissing,
 			ByteBufCodecs.BOOL, SchematicannonOptions::replaceBlockEntities,
 			SchematicannonOptions::new
 		);
+
+		public SchematicannonOptions withReplaceMode(ReplaceMode replaceMode) {
+			return new SchematicannonOptions(replaceMode, skipMissing, replaceBlockEntities);
+		}
+
+		public SchematicannonOptions withSkipMissing(boolean skipMissing) {
+			return new SchematicannonOptions(replaceMode, skipMissing, replaceBlockEntities);
+		}
+
+		public SchematicannonOptions withReplaceBlockEntities(boolean replaceBlockEntities) {
+			return new SchematicannonOptions(replaceMode, skipMissing, replaceBlockEntities);
+		}
 	}
 }

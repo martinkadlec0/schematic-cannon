@@ -1,24 +1,30 @@
 package net.harou.schematiccannon.client.tools;
 
+import java.util.List;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 
 import net.harou.schematiccannon.ModConfig;
 import net.harou.schematiccannon.client.SchematicCannonClient;
 import net.harou.schematiccannon.client.SchematicHandler;
 import net.harou.schematiccannon.client.SchematicTransformation;
-import net.harou.schematiccannon.client.outline.AABBOutline;
 import net.harou.schematiccannon.client.render.ModBufferSource;
-import net.harou.schematiccannon.client.render.ModRenderTypes;
 import net.harou.schematiccannon.util.RaycastHelper;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult.Type;
 import net.minecraft.world.phys.Vec3;
 
+/**
+ * A tool of the schematic tool bar: the built-in ones (see {@link ToolType}), and tools added for a kind of schematic
+ * with {@link net.harou.schematiccannon.client.ClientSchematicTools}.
+ */
 public abstract class SchematicToolBase {
 
 	protected SchematicHandler schematicHandler;
@@ -32,6 +38,14 @@ public abstract class SchematicToolBase {
 	protected boolean schematicSelected;
 	protected boolean renderSelectedFace;
 	protected Direction selectedFace;
+
+	public abstract Component getDisplayName();
+
+	/** Up to four lines shown while the tool menu is open: what it does, then how to use it */
+	public abstract List<Component> getDescription();
+
+	/** Draws the 16x16 icon, tinted with {@code color} (the bar draws it twice: a dark shadow, then the icon) */
+	public abstract void renderIcon(GuiGraphicsExtractor graphics, int x, int y, int color);
 
 	public void init() {
 		schematicHandler = SchematicCannonClient.SCHEMATIC_HANDLER;
@@ -64,7 +78,6 @@ public abstract class SchematicToolBase {
 
 	public void updateTargetPos() {
 		LocalPlayer player = Minecraft.getInstance().player;
-		float pt = 1;
 
 		// Select Blueprint
 		if (schematicHandler.isDeployed()) {
@@ -72,9 +85,9 @@ public abstract class SchematicToolBase {
 			AABB localBounds = schematicHandler.getBounds();
 
 			Vec3 traceOrigin = player.getEyePosition();
-			Vec3 start = transformation.toLocalSpace(traceOrigin, pt);
+			Vec3 start = transformation.toLocalSpace(traceOrigin);
 			Vec3 end = transformation.toLocalSpace(traceOrigin.add(player.getLookAngle()
-				.scale(70)), pt);
+				.scale(70)));
 			BlockHitResult result =
 				RaycastHelper.rayTraceUntil(start, end, pos -> localBounds.contains(Vec3.atCenterOf(pos)));
 
@@ -132,20 +145,9 @@ public abstract class SchematicToolBase {
 	}
 
 	public void renderOnSchematic(PoseStack ms, ModBufferSource buffer, float pt) {
-		if (!schematicHandler.isDeployed())
-			return;
-
-		ms.pushPose();
-		AABBOutline outline = schematicHandler.getOutline();
-		outline.getParams()
-			.highlightFace(renderSelectedFace ? selectedFace : null)
-			.colored(0x6886c5)
-			.withFaceTexture(ModRenderTypes.CHECKERED)
-			.lineWidth(1 / 16f);
-		outline.render(ms, buffer, Vec3.ZERO, pt);
-		outline.getParams()
-			.withFaceTexture(null);
-		ms.popPose();
+		if (schematicHandler.isDeployed())
+			schematicHandler.renderOutline(ms, buffer, schematicHandler.getOutlineColor(), true,
+				renderSelectedFace ? selectedFace : null, pt);
 	}
 
 }

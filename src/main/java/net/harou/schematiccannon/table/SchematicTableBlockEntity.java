@@ -1,5 +1,7 @@
 package net.harou.schematiccannon.table;
 
+import org.jetbrains.annotations.Nullable;
+
 import net.fabricmc.fabric.api.menu.v1.ExtendedMenuProvider;
 import net.harou.schematiccannon.foundation.MenuOpenData;
 import net.harou.schematiccannon.foundation.SyncedBlockEntity;
@@ -7,7 +9,6 @@ import net.harou.schematiccannon.registry.ModBlockEntityTypes;
 import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.NonNullList;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Clearable;
@@ -26,10 +27,11 @@ public class SchematicTableBlockEntity extends SyncedBlockEntity
 	implements ExtendedMenuProvider<MenuOpenData>, Clearable {
 
 	public SchematicTableInventory inventory;
-	public boolean isUploading;
+	/** The file being uploaded, null if there is none */
+	@Nullable
 	public String uploadingSchematic;
 	public float uploadingProgress;
-	public boolean sendUpdate;
+	private boolean syncNeeded;
 
 	public class SchematicTableInventory extends SimpleContainer {
 		public SchematicTableInventory() {
@@ -56,33 +58,22 @@ public class SchematicTableBlockEntity extends SyncedBlockEntity
 
 	@Override
 	protected void read(ValueInput input, boolean clientPacket) {
-		NonNullList<ItemStack> items = NonNullList.withSize(inventory.getContainerSize(), ItemStack.EMPTY);
-		ContainerHelper.loadAllItems(input.childOrEmpty("Inventory"), items);
-		for (int i = 0; i < items.size(); i++)
-			inventory.setItem(i, items.get(i));
+		// Only the slots that hold something are stored
+		inventory.clearContent();
+		ContainerHelper.loadAllItems(input.childOrEmpty("Inventory"), inventory.getItems());
 
 		if (!clientPacket)
 			return;
-		if (input.getBooleanOr("Uploading", false)) {
-			isUploading = true;
-			uploadingSchematic = input.getStringOr("Schematic", "");
-			uploadingProgress = input.getFloatOr("Progress", 0);
-		} else {
-			isUploading = false;
-			uploadingSchematic = null;
-			uploadingProgress = 0;
-		}
+		uploadingSchematic = input.getString("Schematic")
+			.orElse(null);
+		uploadingProgress = input.getFloatOr("Progress", 0);
 	}
 
 	@Override
 	protected void write(ValueOutput output, boolean clientPacket) {
-		NonNullList<ItemStack> items = NonNullList.withSize(inventory.getContainerSize(), ItemStack.EMPTY);
-		for (int i = 0; i < items.size(); i++)
-			items.set(i, inventory.getItem(i));
-		ContainerHelper.saveAllItems(output.child("Inventory"), items);
+		ContainerHelper.saveAllItems(output.child("Inventory"), inventory.getItems());
 
-		if (clientPacket && isUploading) {
-			output.putBoolean("Uploading", true);
+		if (clientPacket && isUploading()) {
 			output.putString("Schematic", uploadingSchematic);
 			output.putFloat("Progress", uploadingProgress);
 		}
@@ -99,28 +90,68 @@ public class SchematicTableBlockEntity extends SyncedBlockEntity
 		inventory.clearContent();
 	}
 
+	/**
+	 * The upload state is synced from here and not where it changes: a block update is dropped while the chunk does
+	 * not tick, which an upload can outlast, and this runs again once it does.
+	 */
 	public void tick() {
-		// Update Client block entity
-		if (sendUpdate) {
-			sendUpdate = false;
+		if (syncNeeded) {
+			syncNeeded = false;
 			sendData();
 		}
 	}
 
-	public void startUpload(String schematic) {
-		isUploading = true;
+	public boolean isUploading() {
+		return uploadingSchematic != null;
+	}
+
+	/**
+	 * Whether an upload can start: none is running, the input slot holds an item to write on and the output slot has
+	 * room for the result.
+	 */
+	public boolean canStartUpload() {
+		ItemStack input = inventory.getItem(0);
+		ItemStack output = inventory.getItem(1);
+		return !isUploading() && !input.isEmpty() && output.isEmpty();
+	}
+
+	/**
+	 * @return the item the upload takes from the input slot
+	 */
+	public ItemStack startUpload(String schematic) {
 		uploadingProgress = 0;
 		uploadingSchematic = schematic;
-		sendUpdate = true;
+		syncNeeded = true;
 		// Empty schematics stack, the others are single items
-		inventory.removeItem(0, 1);
+		return inventory.removeItem(0, 1);
+	}
+
+	/**
+	 * Puts back what an upload that was not completed took, see {@link #startUpload}. Dropped if the input slot holds
+	 * something else by now.
+	 */
+	public void giveBack(ItemStack stack) {
+		ItemStack input = inventory.getItem(0);
+		if (input.isEmpty())
+			inventory.setItem(0, stack);
+		else if (ItemStack.isSameItemSameComponents(input, stack)
+			&& input.getCount() + stack.getCount() <= input.getMaxStackSize()) {
+			input.grow(stack.getCount());
+			inventory.setChanged();
+		} else
+			Containers.dropItemStack(level, worldPosition.getX() + .5, worldPosition.getY() + 1, worldPosition.getZ() + .5,
+				stack);
+	}
+
+	public void setUploadProgress(float progress) {
+		uploadingProgress = progress;
+		syncNeeded = true;
 	}
 
 	public void finishUpload() {
-		isUploading = false;
 		uploadingProgress = 0;
 		uploadingSchematic = null;
-		sendUpdate = true;
+		syncNeeded = true;
 	}
 
 	@Override

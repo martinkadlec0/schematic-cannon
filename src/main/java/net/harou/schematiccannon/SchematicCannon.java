@@ -14,8 +14,13 @@ import net.harou.schematiccannon.registry.ModBlocks;
 import net.harou.schematiccannon.registry.ModDataComponents;
 import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.registry.ModMenuTypes;
-import net.harou.schematiccannon.schematic.SchematicProcessor;
+import net.harou.schematiccannon.schematic.OrphanedSettles;
+import net.harou.schematiccannon.schematic.SchematicCloningRecipe;
+import net.harou.schematiccannon.schematic.SchematicDownloads;
 import net.harou.schematiccannon.schematic.ServerSchematicLoader;
+import net.harou.schematiccannon.schematic.source.SchematicSources;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 
 public class SchematicCannon implements ModInitializer {
@@ -37,12 +42,30 @@ public class SchematicCannon implements ModInitializer {
 		ModItems.init();
 		ModBlockEntityTypes.init();
 		ModMenuTypes.init();
-		SchematicProcessor.init();
+		Registry.register(BuiltInRegistries.RECIPE_SERIALIZER, asResource("crafting_special_schematic_cloning"),
+			SchematicCloningRecipe.SERIALIZER);
 		ModPackets.init();
 
-		ServerLifecycleEvents.SERVER_STARTING.register(server -> ModConfig.load());
+		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+			ModConfig.load();
+			SCHEMATIC_RECEIVER.deleteUnfinishedUploads();
+		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> SCHEMATIC_RECEIVER.shutdown());
-		ServerTickEvents.END_SERVER_TICK.register(server -> SCHEMATIC_RECEIVER.tick());
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			SCHEMATIC_RECEIVER.tick();
+			OrphanedSettles.tick(server);
+		});
+		// May be called from the network thread
+		ServerPlayConnectionEvents.DISCONNECT.register(
+			(handler, server) -> server.execute(() -> SCHEMATIC_RECEIVER.cancelUploads(handler.getPlayer())));
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> sender.sendPacket(ConfigSyncPacket.fromConfig()));
+		// Sources may load from data packs, so their downloaded templates can be outdated after a reload
+		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
+			// A failed reload changed nothing, so the downloaded schematics are still right
+			if (!success)
+				return;
+			for (String prefix : SchematicSources.reloadedCacheKeys())
+				SchematicDownloads.invalidate(server, prefix, true);
+		});
 	}
 }

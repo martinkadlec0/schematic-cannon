@@ -1,7 +1,5 @@
 package net.harou.schematiccannon.client.gui;
 
-import java.util.Collection;
-
 import org.joml.Matrix3x2fStack;
 
 import net.harou.schematiccannon.client.gui.widget.BaseWidget;
@@ -50,16 +48,6 @@ public abstract class BaseContainerScreen<T extends AbstractContainerMenu> exten
 	protected final <W extends GuiEventListener & Renderable & NarratableEntry> void addRenderableWidgets(W... widgets) {
 		for (W widget : widgets)
 			addRenderableWidget(widget);
-	}
-
-	protected <W extends GuiEventListener & Renderable & NarratableEntry> void addRenderableWidgets(Collection<W> widgets) {
-		for (W widget : widgets)
-			addRenderableWidget(widget);
-	}
-
-	protected void removeWidgets(Collection<? extends GuiEventListener> widgets) {
-		for (GuiEventListener widget : widgets)
-			removeWidget(widget);
 	}
 
 	@Override

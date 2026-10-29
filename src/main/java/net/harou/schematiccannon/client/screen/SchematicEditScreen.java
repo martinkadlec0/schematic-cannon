@@ -11,11 +11,10 @@ import net.harou.schematiccannon.client.gui.Icons;
 import net.harou.schematiccannon.client.gui.widget.IconButton;
 import net.harou.schematiccannon.client.gui.widget.Label;
 import net.harou.schematiccannon.client.gui.widget.SelectionScrollInput;
-import net.harou.schematiccannon.registry.ModDataComponents;
-import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.harou.schematiccannon.client.gui.widget.FilteredEditBox;
+import net.harou.schematiccannon.schematic.SchematicPlacement;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -96,13 +95,13 @@ public class SchematicEditScreen extends BaseScreen {
 		yInput.setValue(rebuild ? typed[1] : "" + anchor.getY());
 		zInput.setValue(rebuild ? typed[2] : "" + anchor.getZ());
 
-		StructurePlaceSettings settings = handler.getTransformation()
-			.toSettings();
+		SchematicPlacement placement = handler.getTransformation()
+			.getPlacement();
 		Label labelR = new Label(x + 50, y + 48, CommonComponents.EMPTY).withShadow();
 		rotationArea = new SelectionScrollInput(x + 45, y + 43, 118, 18).forOptions(rotationOptions)
 			.titled(rotationLabel.plainCopy())
 			.setState(rebuild ? rotationState
-				: settings.getRotation()
+				: placement.rotation()
 					.ordinal())
 			.writingTo(labelR);
 
@@ -110,17 +109,15 @@ public class SchematicEditScreen extends BaseScreen {
 		mirrorArea = new SelectionScrollInput(x + 45, y + 65, 118, 18).forOptions(mirrorOptions)
 			.titled(mirrorLabel.plainCopy())
 			.setState(rebuild ? mirrorState
-				: settings.getMirror()
+				: placement.mirror()
 					.ordinal())
 			.writingTo(labelM);
 
 		addRenderableWidgets(xInput, yInput, zInput);
 		addRenderableWidgets(labelR, labelM, rotationArea, mirrorArea);
 
-		IconButton confirmButton =
-			new IconButton(x + background.getWidth() - 33, y + background.getHeight() - 26, Icons.I_CONFIRM);
-		confirmButton.withCallback(this::onClose);
-		addRenderableWidget(confirmButton);
+		addRenderableWidget(new IconButton(x + background.getWidth() - 33, y + background.getHeight() - 26,
+			Icons.I_CONFIRM, this::onClose));
 	}
 
 	@Override
@@ -155,8 +152,11 @@ public class SchematicEditScreen extends BaseScreen {
 		graphics.text(font, title, x + (background.getWidth() - 8 - font.width(title)) / 2, y + 4, 0xFF505050,
 			false);
 
-		BaseContainerScreen.renderScaledItem(graphics, new ItemStack(ModItems.SCHEMATIC),
-			x + background.getWidth() + 6, y + background.getHeight() - 40, 3);
+		// Gone while the screen is open, e.g. by /clear or switching to spectator
+		ItemStack schematic = handler.getActiveSchematicItem();
+		if (schematic != null)
+			BaseContainerScreen.renderScaledItem(graphics, schematic, x + background.getWidth() + 6,
+				y + background.getHeight() - 40, 3);
 	}
 
 	@Override
@@ -173,15 +173,8 @@ public class SchematicEditScreen extends BaseScreen {
 		settings.setRotation(Rotation.values()[rotationArea.getState()]);
 		settings.setMirror(Mirror.values()[mirrorArea.getState()]);
 
-		ItemStack item = handler.getActiveSchematicItem();
-		if (item != null) {
-			item.set(ModDataComponents.SCHEMATIC_DEPLOYED, true);
-			item.set(ModDataComponents.SCHEMATIC_ANCHOR, newLocation);
-		}
-
 		handler.getTransformation()
 			.init(newLocation, settings, handler.getBounds());
-		handler.markDirty();
 		handler.deploy();
 	}
 

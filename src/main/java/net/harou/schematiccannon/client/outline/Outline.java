@@ -50,30 +50,39 @@ public abstract class Outline {
 	 */
 	public static void bufferCuboid(PoseStack.Pose pose, VertexConsumer consumer, Vector3f min, Vector3f max,
 		Vector4f color, boolean disableNormals) {
-		Vector3f p0 = new Vector3f(min.x, min.y, max.z);
-		Vector3f p1 = new Vector3f(min.x, min.y, min.z);
-		Vector3f p2 = new Vector3f(max.x, min.y, min.z);
-		Vector3f p3 = new Vector3f(max.x, min.y, max.z);
-		Vector3f p4 = new Vector3f(min.x, max.y, min.z);
-		Vector3f p5 = new Vector3f(min.x, max.y, max.z);
-		Vector3f p6 = new Vector3f(max.x, max.y, max.z);
-		Vector3f p7 = new Vector3f(max.x, max.y, min.z);
 		Vector3f up = new Vector3f(0, 1, 0);
-
-		bufferQuad(pose, consumer, p0, p1, p2, p3, color, 0, 0, 1, 1, disableNormals ? up : new Vector3f(0, -1, 0));
-		bufferQuad(pose, consumer, p4, p5, p6, p7, color, 0, 0, 1, 1, up);
-		bufferQuad(pose, consumer, p7, p2, p1, p4, color, 0, 0, 1, 1, disableNormals ? up : new Vector3f(0, 0, -1));
-		bufferQuad(pose, consumer, p5, p0, p3, p6, color, 0, 0, 1, 1, disableNormals ? up : new Vector3f(0, 0, 1));
-		bufferQuad(pose, consumer, p4, p1, p0, p5, color, 0, 0, 1, 1, disableNormals ? up : new Vector3f(-1, 0, 0));
-		bufferQuad(pose, consumer, p6, p3, p2, p7, color, 0, 0, 1, 1, disableNormals ? up : new Vector3f(1, 0, 0));
+		for (Direction face : Direction.values())
+			bufferBoxFace(pose, consumer, min, max, face, color, 1, 1,
+				disableNormals ? up : new Vector3f(face.getUnitVec3f()));
 	}
 
-	public static void bufferQuad(PoseStack.Pose pose, VertexConsumer consumer, Vector3f pos0, Vector3f pos1,
-		Vector3f pos2, Vector3f pos3, Vector4f color, float minU, float minV, float maxU, float maxV, Vector3f normal) {
-		bufferVertex(pose, consumer, pos0, color, minU, minV, normal);
-		bufferVertex(pose, consumer, pos1, color, minU, maxV, normal);
+	/**
+	 * Buffers one face of a box, with its texture repeated {@code maxU} times across and {@code maxV} times along it.
+	 */
+	public static void bufferBoxFace(PoseStack.Pose pose, VertexConsumer consumer, Vector3f min, Vector3f max,
+		Direction face, Vector4f color, float maxU, float maxV, Vector3f normal) {
+		switch (face) {
+		case DOWN -> bufferQuad(pose, consumer, new Vector3f(min.x, min.y, max.z), new Vector3f(min.x, min.y, min.z),
+			new Vector3f(max.x, min.y, min.z), new Vector3f(max.x, min.y, max.z), color, maxU, maxV, normal);
+		case UP -> bufferQuad(pose, consumer, new Vector3f(min.x, max.y, min.z), new Vector3f(min.x, max.y, max.z),
+			new Vector3f(max.x, max.y, max.z), new Vector3f(max.x, max.y, min.z), color, maxU, maxV, normal);
+		case NORTH -> bufferQuad(pose, consumer, new Vector3f(max.x, max.y, min.z), new Vector3f(max.x, min.y, min.z),
+			new Vector3f(min.x, min.y, min.z), new Vector3f(min.x, max.y, min.z), color, maxU, maxV, normal);
+		case SOUTH -> bufferQuad(pose, consumer, new Vector3f(min.x, max.y, max.z), new Vector3f(min.x, min.y, max.z),
+			new Vector3f(max.x, min.y, max.z), new Vector3f(max.x, max.y, max.z), color, maxU, maxV, normal);
+		case WEST -> bufferQuad(pose, consumer, new Vector3f(min.x, max.y, min.z), new Vector3f(min.x, min.y, min.z),
+			new Vector3f(min.x, min.y, max.z), new Vector3f(min.x, max.y, max.z), color, maxU, maxV, normal);
+		case EAST -> bufferQuad(pose, consumer, new Vector3f(max.x, max.y, max.z), new Vector3f(max.x, min.y, max.z),
+			new Vector3f(max.x, min.y, min.z), new Vector3f(max.x, max.y, min.z), color, maxU, maxV, normal);
+		}
+	}
+
+	private static void bufferQuad(PoseStack.Pose pose, VertexConsumer consumer, Vector3f pos0, Vector3f pos1,
+		Vector3f pos2, Vector3f pos3, Vector4f color, float maxU, float maxV, Vector3f normal) {
+		bufferVertex(pose, consumer, pos0, color, 0, 0, normal);
+		bufferVertex(pose, consumer, pos1, color, 0, maxV, normal);
 		bufferVertex(pose, consumer, pos2, color, maxU, maxV, normal);
-		bufferVertex(pose, consumer, pos3, color, maxU, minV, normal);
+		bufferVertex(pose, consumer, pos3, color, maxU, 0, normal);
 	}
 
 	private static void bufferVertex(PoseStack.Pose pose, VertexConsumer consumer, Vector3f pos, Vector4f color,
@@ -92,6 +101,10 @@ public abstract class Outline {
 		@Nullable
 		Direction highlightedFace;
 		protected boolean disableLineNormals;
+		/** Opacity of plain colored faces, 0 for none */
+		protected float fillAlpha;
+		/** Only the sides: no horizontal edges and no top or bottom faces, e.g. for columns spanning the world */
+		protected boolean sidesOnly;
 		protected float alpha = 1;
 		protected int rgb = 0xFFFFFF;
 		private float lineWidth = 1 / 32f;
@@ -110,6 +123,24 @@ public abstract class Outline {
 
 		public OutlineParams withFaceTexture(@Nullable Identifier texture) {
 			this.faceTexture = texture;
+			return this;
+		}
+
+		/**
+		 * Fills the faces with the outline color at the given opacity. Unlike textured faces, the fill does not write
+		 * depth, so translucent blocks such as water behind or inside it still render.
+		 */
+		public OutlineParams filled(float alpha) {
+			this.fillAlpha = alpha;
+			return this;
+		}
+
+		/**
+		 * Draws only the vertical edges and the side faces, so tall boxes such as whole chunk columns fade out at the
+		 * bottom and top of the world instead of ending in a frame.
+		 */
+		public OutlineParams sidesOnly(boolean sidesOnly) {
+			this.sidesOnly = sidesOnly;
 			return this;
 		}
 

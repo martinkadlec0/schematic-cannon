@@ -40,7 +40,6 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 	// Ticks to wait for the server to report a requested upload (it may also reject it)
 	private static final int UPLOAD_REQUEST_TIMEOUT = 40;
 	private int uploadRequestTicks;
-	private float progress;
 	private float chasingProgress;
 	private float lastChasingProgress;
 
@@ -71,10 +70,9 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 		if (schematicsArea != null)
 			schematicsArea.setState(selected);
 
-		confirmButton = new IconButton(x + 44, y + 56, Icons.I_CONFIRM);
-		confirmButton.withCallback(() -> {
+		confirmButton = new IconButton(x + 44, y + 56, Icons.I_CONFIRM, () -> {
 			if (menu.canWrite() && schematicsArea != null) {
-				lastChasingProgress = chasingProgress = progress = 0;
+				lastChasingProgress = chasingProgress = 0;
 				Component schematic = schematicSender.getAvailableSchematics()
 					.get(schematicsArea.getState());
 				if (schematicSender.startNewUpload(schematic.getString()))
@@ -82,15 +80,13 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 			}
 		});
 
-		IconButton folderButton = new IconButton(x + 20, y + 21, Icons.I_OPEN_FOLDER);
-		folderButton.withCallback(() -> {
+		IconButton folderButton = new IconButton(x + 20, y + 21, Icons.I_OPEN_FOLDER, () -> {
 			SchematicFiles.createFolderIfMissing(SchematicFiles.SCHEMATICS_DIR);
 			Blaze3D.openPath(SchematicFiles.SCHEMATICS_DIR);
 		});
 		folderButton.setToolTip(folder);
 
-		IconButton refreshButton = new IconButton(x + 206, y + 21, Icons.I_REFRESH);
-		refreshButton.withCallback(() -> {
+		IconButton refreshButton = new IconButton(x + 206, y + 21, Icons.I_REFRESH, () -> {
 			schematicSender.refresh();
 			if (schematicsArea != null)
 				removeWidget(schematicsArea);
@@ -129,7 +125,7 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 		background.render(graphics, x, y);
 
 		Component titleText;
-		if (menu.contentHolder.isUploading)
+		if (menu.contentHolder.isUploading())
 			titleText = uploading;
 		else if (menu.getSlot(1)
 			.hasItem())
@@ -156,13 +152,12 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 		boolean finished = menu.getSlot(1)
 			.hasItem();
 
-		if (menu.contentHolder.isUploading || finished) {
+		if (menu.contentHolder.isUploading() || finished) {
 			if (finished) {
-				chasingProgress = lastChasingProgress = progress = 1;
+				chasingProgress = lastChasingProgress = 1;
 			} else {
 				lastChasingProgress = chasingProgress;
-				progress = menu.contentHolder.uploadingProgress;
-				chasingProgress += (progress - chasingProgress) * .5f;
+				chasingProgress += (menu.contentHolder.uploadingProgress - chasingProgress) * .5f;
 			}
 			confirmButton.active = false;
 			uploadRequestTicks = 0;
@@ -174,7 +169,6 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 				schematicsArea.visible = false;
 
 		} else {
-			progress = 0;
 			chasingProgress = lastChasingProgress = 0;
 			if (uploadRequestTicks > 0)
 				uploadRequestTicks--;

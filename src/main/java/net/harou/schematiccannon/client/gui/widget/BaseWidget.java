@@ -11,25 +11,17 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 
 /**
- * Widget with a tooltip and a click callback. Tooltips are drawn by the screen, on top of everything else.
+ * Widget with a tooltip. Tooltips are drawn by the screen, on top of everything else.
  */
 public abstract class BaseWidget extends AbstractWidget {
 
 	public static final int HEADER_RGB = 0x5391e1;
 
 	protected List<Component> toolTip = new LinkedList<>();
-	protected Runnable onClick = () -> {
-	};
 	protected boolean pressed;
 
 	protected BaseWidget(int x, int y, int width, int height) {
 		super(x, y, width, height, CommonComponents.EMPTY);
-	}
-
-	@SuppressWarnings("unchecked")
-	public <T extends BaseWidget> T withCallback(Runnable cb) {
-		this.onClick = cb;
-		return (T) this;
 	}
 
 	public List<Component> getToolTip() {
@@ -50,7 +42,6 @@ public abstract class BaseWidget extends AbstractWidget {
 	@Override
 	public void onClick(MouseButtonEvent event, boolean doubleClick) {
 		pressed = true;
-		onClick.run();
 	}
 
 	/**

@@ -24,11 +24,8 @@ import net.minecraft.network.chat.Component;
 
 public class ClientSchematicLoader {
 
-	public static final int PACKET_DELAY = 10;
-
 	private final List<Component> availableSchematics;
 	private final Map<String, InputStream> activeUploads;
-	private int packetCycle;
 
 	public ClientSchematicLoader() {
 		availableSchematics = new ArrayList<>();
@@ -38,10 +35,8 @@ public class ClientSchematicLoader {
 	public void tick() {
 		if (activeUploads.isEmpty())
 			return;
-		if (packetCycle-- > 0)
-			return;
-		packetCycle = PACKET_DELAY;
 
+		// One packet of each upload per tick, as large as the server allows
 		for (String schematic : new HashSet<>(activeUploads.keySet())) {
 			continueUpload(schematic);
 		}

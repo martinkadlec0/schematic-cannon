@@ -1,20 +1,22 @@
 package net.harou.schematiccannon.client.tools;
 
+import org.jetbrains.annotations.Nullable;
+
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 
 import net.harou.schematiccannon.client.ModKeys;
 import net.harou.schematiccannon.client.SchematicTransformation;
-import net.harou.schematiccannon.client.outline.AABBOutline;
+import net.harou.schematiccannon.client.gui.Icons;
 import net.harou.schematiccannon.client.render.ModBufferSource;
-import net.harou.schematiccannon.registry.ModDataComponents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-public class DeployTool extends SchematicToolBase {
+public class DeployTool extends BuiltInTool {
+
+	public DeployTool() {
+		super("deploy", Icons.I_TOOL_DEPLOY);
+	}
 
 	@Override
 	public void init() {
@@ -41,32 +43,15 @@ public class DeployTool extends SchematicToolBase {
 		if (selectedPos == null)
 			return;
 
+		// The schematic's bounds where a right click would deploy it, turned and flipped like the schematic
+		Vec3 pos = lastChasingSelectedPos.lerp(chasingSelectedPos, pt);
+		Vec3 center = schematicHandler.getBounds()
+			.getCenter();
 		ms.pushPose();
-		double x = Mth.lerp(pt, lastChasingSelectedPos.x, chasingSelectedPos.x);
-		double y = Mth.lerp(pt, lastChasingSelectedPos.y, chasingSelectedPos.y);
-		double z = Mth.lerp(pt, lastChasingSelectedPos.z, chasingSelectedPos.z);
-
-		SchematicTransformation transformation = schematicHandler.getTransformation();
-		AABB bounds = schematicHandler.getBounds();
-		Vec3 center = bounds.getCenter();
-		Vec3 rotationOffset = transformation.getRotationOffset(true);
-		int centerX = (int) center.x;
-		int centerZ = (int) center.z;
-		double xOrigin = bounds.getXsize() / 2f;
-		double zOrigin = bounds.getZsize() / 2f;
-
-		ms.translate(x - centerX - camera.x, y - camera.y, z - centerZ - camera.z);
-		ms.translate(xOrigin + rotationOffset.x, 0, zOrigin + rotationOffset.z);
-		boolean bothMirrored = transformation.getScaleFB()
-			.getValue(pt) < 0 && transformation.getScaleLR()
-				.getValue(pt) < 0;
-		ms.rotateDegrees(Axis.YP, transformation.getCurrentRotation(pt) + (bothMirrored ? 180 : 0));
-		ms.translate(-xOrigin - rotationOffset.x, 0, -zOrigin - rotationOffset.z);
-
-		AABBOutline outline = schematicHandler.getOutline();
-		outline.render(ms, buffer, Vec3.ZERO, pt);
-		outline.getParams()
-			.withFaceTexture(null);
+		ms.translate(pos.x - (int) center.x - camera.x, pos.y - camera.y, pos.z - (int) center.z - camera.z);
+		schematicHandler.getTransformation()
+			.applyTurn(ms, pt);
+		schematicHandler.renderOutline(ms, buffer, schematicHandler.getPreviewOutlineColor(), false, null, pt);
 		ms.popPose();
 	}
 
@@ -79,23 +64,27 @@ public class DeployTool extends SchematicToolBase {
 		return true;
 	}
 
-	@Override
-	public boolean handleRightClick() {
+	/**
+	 * Where a right click would deploy the schematic, see {@link SchematicTransformation#startAt}, or null if nothing is
+	 * targeted.
+	 */
+	@Nullable
+	public BlockPos getDeployTarget() {
 		if (selectedPos == null)
-			return super.handleRightClick();
+			return null;
 		Vec3 center = schematicHandler.getBounds()
 			.getCenter();
-		BlockPos target = selectedPos.offset(-((int) center.x), 0, -((int) center.z));
+		return selectedPos.offset(-((int) center.x), 0, -((int) center.z));
+	}
 
-		ItemStack item = schematicHandler.getActiveSchematicItem();
-		if (item != null) {
-			schematicHandler.getTransformation()
-				.startAt(target);
-			item.set(ModDataComponents.SCHEMATIC_DEPLOYED, true);
-			item.set(ModDataComponents.SCHEMATIC_ANCHOR, schematicHandler.getTransformation()
-				.getAnchor());
-		}
-		schematicHandler.markDirty();
+	@Override
+	public boolean handleRightClick() {
+		BlockPos target = getDeployTarget();
+		if (target == null)
+			return super.handleRightClick();
+
+		schematicHandler.getTransformation()
+			.startAt(target);
 		schematicHandler.deploy();
 		return true;
 	}

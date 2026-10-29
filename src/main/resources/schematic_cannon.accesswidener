@@ -1,3 +1,4 @@
 classTweaker	v1	official
 
 accessible method net/minecraft/world/entity/decoration/ItemFrame getFrameItemStack ()Lnet/minecraft/world/item/ItemStack;
+accessible field net/minecraft/world/level/block/CandleCakeBlock candleBlock Lnet/minecraft/world/level/block/CandleBlock;

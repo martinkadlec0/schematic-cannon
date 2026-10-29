@@ -50,21 +50,18 @@ public class SchematicPromptScreen extends BaseScreen {
 		nameField.setValue(typed);
 		addRenderableWidget(nameField);
 
-		IconButton abort = new IconButton(x + 7, y + 53, Icons.I_TRASH);
-		abort.withCallback(() -> {
+		IconButton abort = new IconButton(x + 7, y + 53, Icons.I_TRASH, () -> {
 			SchematicCannonClient.SCHEMATIC_AND_PEN_HANDLER.discard();
 			onClose();
 		});
 		abort.setToolTip(abortLabel);
 		addRenderableWidget(abort);
 
-		IconButton confirm = new IconButton(x + 158, y + 53, Icons.I_CONFIRM);
-		confirm.withCallback(() -> confirm(false));
+		IconButton confirm = new IconButton(x + 158, y + 53, Icons.I_CONFIRM, () -> confirm(false));
 		confirm.setToolTip(confirmLabel);
 		addRenderableWidget(confirm);
 
-		IconButton convert = new IconButton(x + 180, y + 53, Icons.I_SCHEMATIC);
-		convert.withCallback(() -> confirm(true));
+		IconButton convert = new IconButton(x + 180, y + 53, Icons.I_SCHEMATIC, () -> confirm(true));
 		convert.setToolTip(convertLabel);
 		addRenderableWidget(convert);
 	}

@@ -54,7 +54,7 @@ public class TooltipHelper {
 		for (FormattedText part : Minecraft.getInstance().font.getSplitter()
 			.splitLines(line, MAX_WIDTH_PER_LINE, Style.EMPTY)) {
 			MutableComponent wrapped = Component.empty();
-			part.visit((style, text) -> {
+			part.visitUnbounded((style, text) -> {
 				wrapped.append(Component.literal(text)
 					.withStyle(style));
 				return Optional.empty();

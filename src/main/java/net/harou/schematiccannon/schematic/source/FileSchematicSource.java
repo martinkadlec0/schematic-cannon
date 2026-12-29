@@ -55,7 +55,7 @@ public class FileSchematicSource implements SchematicSource {
 
 	@Override
 	public StructureTemplate load(ServerLevel level, ItemStack stack) {
-		StructureTemplate t = new StructureTemplate();
+		StructureTemplate t = StructureTemplate.EMPTY;
 		String owner = stack.get(ModDataComponents.SCHEMATIC_OWNER);
 		String schematic = stack.get(ModDataComponents.SCHEMATIC_FILE);
 
@@ -80,7 +80,7 @@ public class FileSchematicSource implements SchematicSource {
 			// Like vanilla structure loading: upgrade files saved by older versions
 			nbt = DataFixTypes.STRUCTURE.updateToCurrentVersion(DataFixers.getDataFixer(), nbt,
 				NbtUtils.getDataVersion(nbt, 500));
-			t.load(level.holderLookup(Registries.BLOCK), nbt);
+			t = StructureTemplate.load(level.holderLookup(Registries.BLOCK), nbt);
 			parsed.put(path, new Parsed(file.lastModifiedTime(), file.size(), new SoftReference<>(t)));
 		} catch (Exception e) {
 			SchematicCannon.LOGGER.warn("Failed to read schematic", e);

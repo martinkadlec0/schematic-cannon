@@ -26,6 +26,7 @@ import net.harou.schematiccannon.registry.ModItems;
 import net.harou.schematiccannon.util.Lang;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.inventory.SlotWidget;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -99,7 +100,7 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 
 		IconButton showSettingsButton = new IconButton(x + 8, y + 111, Icons.I_PLACEMENT_SETTINGS, () -> {
 			showSettings = !showSettings;
-			settings.forEach(setting -> setting.button.visible = showSettings);
+			settings.forEach(setting -> setting.button.setVisible(showSettings));
 		});
 		showSettingsButton.setToolTip(Lang.translate(SHOW_SETTINGS));
 		addRenderableWidget(showSettingsButton);
@@ -116,7 +117,7 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 				() -> sendOptionUpdate(Option.SKIP_BLOCK_ENTITIES, !menu.contentHolder.options.replaceBlockEntities())),
 				"skipBlockEntities", () -> !menu.contentHolder.options.replaceBlockEntities()));
 		for (Setting setting : settings) {
-			setting.button.visible = showSettings;
+			setting.button.setVisible(showSettings);
 			addRenderableWidget(setting.button);
 		}
 		containerTick();
@@ -183,8 +184,8 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 	}
 
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		super.extractBackground(graphics, mouseX, mouseY, partialTicks);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 		int invX = getLeftOfCentered(GuiTextures.PLAYER_INVENTORY.getWidth());
 		int invY = topPos + BG_TOP.getHeight() + BG_BOTTOM.getHeight() + 2;
 		renderPlayerInventory(graphics, invX, invY);
@@ -227,15 +228,19 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 	}
 
 	@Override
-	protected void renderForeground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void renderForeground(GuiGraphicsExtractor graphics) {
 		SchematicannonBlockEntity be = menu.contentHolder;
+		int mouseX = graphics.mouseX();
+		int mouseY = graphics.mouseY();
 
 		GuiTextures fuel = GuiTextures.SCHEMATICANNON_FUEL;
 		if (isHovering(36, 19, fuel.getWidth(), fuel.getHeight(), mouseX, mouseY))
 			graphics.setComponentTooltipForNextFrame(font, getFuelLevelTooltip(be), mouseX, mouseY);
 
-		if (hoveredSlot != null && !hoveredSlot.hasItem()) {
-			String key = switch (hoveredSlot.index) {
+		SlotWidget hoveredSlot = getHoveredSlot();
+		if (hoveredSlot != null && !hoveredSlot.slot()
+			.hasItem()) {
+			String key = switch (hoveredSlot.slot().index) {
 			case 0 -> SLOT_SCHEMATIC;
 			case 2 -> SLOT_LIST_PRINTER;
 			case 4 -> SLOT_GUNPOWDER;
@@ -252,7 +257,7 @@ public class SchematicannonScreen extends BaseContainerScreen<SchematicannonMenu
 		if (isHovering(112, 19, 16, 16, mouseX, mouseY))
 			graphics.setTooltipForNextFrame(font, listPrinter, mouseX, mouseY);
 
-		super.renderForeground(graphics, mouseX, mouseY, partialTicks);
+		super.renderForeground(graphics);
 	}
 
 	protected List<Component> getFuelLevelTooltip(SchematicannonBlockEntity be) {

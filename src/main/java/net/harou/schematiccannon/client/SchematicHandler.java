@@ -31,7 +31,6 @@ import net.harou.schematiccannon.schematic.SchematicItem;
 import net.harou.schematiccannon.schematic.SchematicPlacement;
 import net.harou.schematiccannon.schematic.level.SchematicLevel;
 import net.harou.schematiccannon.util.Lang;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.player.LocalPlayer;
@@ -438,10 +437,11 @@ public class SchematicHandler {
 				.forEach(SchematicRenderer::update);
 	}
 
-	public void renderOverlay(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+	public void renderOverlay(GuiGraphicsExtractor graphics) {
 		if (!active)
 			return;
-		float pt = deltaTracker.getGameTimeDeltaPartialTick(false);
+		float pt = graphics.deltaTracker()
+			.getGameTimeDeltaPartialTick(false);
 		renderHotbarSlotOverlay(graphics);
 		selectionScreen.renderPassive(graphics, pt);
 	}

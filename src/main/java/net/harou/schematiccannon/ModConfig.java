@@ -13,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 
 import net.fabricmc.loader.api.FabricLoader;
 import net.harou.schematiccannon.util.SchematicFiles;
-import net.minecraft.util.Mth;
 
 /**
  * Settings stored in config/schematic_cannon.json. Server values are the defaults Create uses.
@@ -120,7 +119,7 @@ public class ModConfig {
 	public void clamp() {
 		maxSchematics = Math.max(1, maxSchematics);
 		maxTotalSchematicSize = Math.max(16, maxTotalSchematicSize);
-		maxSchematicPacketSize = Mth.clamp(maxSchematicPacketSize, 256, 31000);
+		maxSchematicPacketSize = Math.clamp(maxSchematicPacketSize, 256, 31000);
 		schematicIdleTimeout = Math.max(100, schematicIdleTimeout);
 		schematicannonDelay = Math.max(1, schematicannonDelay);
 		schematicannonShotsPerGunpowder = Math.max(1, schematicannonShotsPerGunpowder);

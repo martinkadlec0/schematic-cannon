@@ -14,6 +14,6 @@ Standalone Fabric mod containing only the schematic feature set of Create: schem
 - `mixin/`: `MouseHandlerMixin`, `KeyboardHandlerMixin`
 
 ## Build
-- `./gradlew build` (unobfuscated `net.fabricmc.fabric-loom` 1.17, Gradle 9.5, Java 25, Fabric Loader >= 0.19.3). The access widener uses the `classTweaker v1 official` header.
+- `./gradlew build` (unobfuscated `net.fabricmc.fabric-loom` 1.20, Gradle 9.9, Java 25, Fabric Loader >= 0.20.0). The access widener uses the `classTweaker v1 official` header.
 - This repository is public: nothing in it refers to files or folders outside it (sibling projects, absolute paths).
 - Global rules from the user's CLAUDE.md apply (git read-only, no runClient, no tests unless asked, ask before downloads).

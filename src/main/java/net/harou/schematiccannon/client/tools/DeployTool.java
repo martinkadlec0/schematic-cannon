@@ -9,7 +9,6 @@ import net.harou.schematiccannon.client.SchematicTransformation;
 import net.harou.schematiccannon.client.gui.Icons;
 import net.harou.schematiccannon.client.render.ModBufferSource;
 import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 public class DeployTool extends BuiltInTool {
@@ -30,7 +29,7 @@ public class DeployTool extends BuiltInTool {
 			selectionRange = (int) (schematicHandler.getBounds()
 				.getCenter()
 				.length() / 2);
-			selectionRange = Mth.clamp(selectionRange, 1, 100);
+			selectionRange = Math.clamp(selectionRange, 1, 100);
 		}
 		selectIgnoreBlocks = ModKeys.sprintKeyDown();
 		super.updateSelection();
@@ -60,7 +59,7 @@ public class DeployTool extends BuiltInTool {
 		if (!selectIgnoreBlocks)
 			return super.handleMouseWheel(delta);
 		selectionRange += delta;
-		selectionRange = Mth.clamp(selectionRange, 1, 100);
+		selectionRange = Math.clamp(selectionRange, 1, 100);
 		return true;
 	}
 

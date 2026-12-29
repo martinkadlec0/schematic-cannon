@@ -149,7 +149,7 @@ public class SchematicItem extends Item {
 	 */
 	public static StructureTemplate loadSchematic(Level level, ItemStack blueprint) {
 		if (!(level instanceof ServerLevel serverLevel))
-			return new StructureTemplate();
+			return StructureTemplate.EMPTY;
 		return getSource(blueprint).load(serverLevel, blueprint);
 	}
 

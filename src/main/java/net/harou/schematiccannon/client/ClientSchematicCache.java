@@ -189,9 +189,8 @@ public class ClientSchematicCache {
 				joined.write(part);
 			CompoundTag nbt = NbtIo.readCompressed(new ByteArrayInputStream(joined.toByteArray()),
 				NbtAccounter.create(0x20000000L));
-			StructureTemplate template = new StructureTemplate();
-			template.load(Minecraft.getInstance().level.holderLookup(Registries.BLOCK), nbt);
-			templates.put(packet.key(), template);
+			templates.put(packet.key(),
+				StructureTemplate.load(Minecraft.getInstance().level.holderLookup(Registries.BLOCK), nbt));
 		} catch (Exception e) {
 			SchematicCannon.LOGGER.error("Failed to read downloaded schematic {}", packet.key(), e);
 			failed.add(packet.key());

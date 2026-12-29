@@ -80,8 +80,9 @@ public class SchematicMeshRenderer implements FeatureRenderer<SchematicMeshRende
 			if (sortedIndices == null)
 				RenderSystem.getSequentialBuffer(renderType.primitiveTopology())
 					.requestIndexCount(mesh.indexCount());
-			draws.add(new Draw(mesh, new PreparedRenderType(prepared.name(), prepared.pipeline(),
-				prepared.oitPipelineSet(), transforms, prepared.scissorState(), prepared.textures()), sortedIndices));
+			draws.add(new Draw(mesh,
+				new PreparedRenderType(prepared.name(), prepared.pipelineProvider(), transforms, prepared.textures()),
+				sortedIndices));
 		}
 		groups.add(draws);
 	}

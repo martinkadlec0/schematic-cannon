@@ -67,7 +67,7 @@ public class SchematicPromptScreen extends BaseScreen {
 	}
 
 	@Override
-	protected void renderWindow(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void renderWindow(GuiGraphicsExtractor graphics) {
 		int x = guiLeft;
 		int y = guiTop;
 

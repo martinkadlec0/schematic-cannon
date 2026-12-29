@@ -2,7 +2,7 @@ package net.harou.schematiccannon.client.gui;
 
 import net.harou.schematiccannon.SchematicCannon;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -55,7 +55,7 @@ public enum Icons {
 	 * Renders the icon tinted with an ARGB color.
 	 */
 	public void render(GuiGraphicsExtractor graphics, int x, int y, int color) {
-		graphics.blit(RenderPipelines.GUI_TEXTURED, ICON_ATLAS, x, y, iconX, iconY, 16, 16, 16, 16, 256, 256, color);
+		graphics.blit(GuiPipeline.TEXTURED, ICON_ATLAS, x, y, iconX, iconY, 16, 16, 16, 16, 256, 256, color);
 	}
 
 }

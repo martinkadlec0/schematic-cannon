@@ -24,7 +24,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.AxisDirection;
 import net.minecraft.core.Vec3i;
-import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
@@ -59,7 +58,7 @@ public class SchematicAndPenHandler {
 		if (!wantsScroll())
 			return false;
 		if (secondPos == null)
-			range = Mth.clamp(range + delta, 1, 100);
+			range = Math.clamp(range + delta, 1, 100);
 		if (selectedFace == null || firstPos == null || secondPos == null)
 			return true;
 

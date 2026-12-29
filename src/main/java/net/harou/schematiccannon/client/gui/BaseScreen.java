@@ -78,18 +78,18 @@ public abstract class BaseScreen extends Screen {
 	}
 
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		super.extractBackground(graphics, mouseX, mouseY, partialTicks);
-		renderWindow(graphics, mouseX, mouseY, partialTicks);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
+		renderWindow(graphics);
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTicks);
-		renderWidgetTooltips(graphics, children(), mouseX, mouseY);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		super.extractRenderState(graphics);
+		renderWidgetTooltips(graphics, children());
 	}
 
-	protected abstract void renderWindow(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks);
+	protected abstract void renderWindow(GuiGraphicsExtractor graphics);
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
@@ -116,10 +116,11 @@ public abstract class BaseScreen extends Screen {
 				widget.release();
 	}
 
-	public static void renderWidgetTooltips(GuiGraphicsExtractor graphics, List<? extends GuiEventListener> children, int mouseX,
-		int mouseY) {
+	public static void renderWidgetTooltips(GuiGraphicsExtractor graphics, List<? extends GuiEventListener> children) {
+		int mouseX = graphics.mouseX();
+		int mouseY = graphics.mouseY();
 		for (GuiEventListener child : children)
-			if (child instanceof BaseWidget widget && widget.visible && widget.isMouseOver(mouseX, mouseY)
+			if (child instanceof BaseWidget widget && widget.isVisible() && widget.isMouseOver(mouseX, mouseY)
 				&& !widget.getToolTip()
 					.isEmpty())
 				graphics.setComponentTooltipForNextFrame(Minecraft.getInstance().font, widget.getToolTip(), mouseX, mouseY);

@@ -25,10 +25,10 @@ public class IconButton extends BaseWidget {
 	}
 
 	@Override
-	protected void doRender(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void doRender(GuiGraphicsExtractor graphics) {
 		GuiTextures button = !active ? GuiTextures.BUTTON_DISABLED
 			: isHovered && pressed ? GuiTextures.BUTTON_DOWN
-				: isHoveredOrFocused() ? green ? GuiTextures.BUTTON_GREEN_HOVER : GuiTextures.BUTTON_HOVER
+				: isHighlighted() ? green ? GuiTextures.BUTTON_GREEN_HOVER : GuiTextures.BUTTON_HOVER
 					: green ? GuiTextures.BUTTON_GREEN : GuiTextures.BUTTON;
 
 		button.render(graphics, getX(), getY());

@@ -99,7 +99,7 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 
 	public SchematicLevel(BlockPos anchor, Level original) {
 		super((WritableLevelData) original.getLevelData(), original.dimension(), original.registryAccess(),
-			original.dimensionTypeRegistration(), original.isClientSide(), original.isDebug(), 0, 0);
+			original.dimensionTypeRegistration(), original.isClientSide(), 0);
 		this.level = original;
 		this.chunkSource = new SchematicChunkSource(this);
 		this.blocks = new HashMap<>();
@@ -355,18 +355,13 @@ public class SchematicLevel extends Level implements ServerLevelAccessor {
 	}
 
 	@Override
-	public Holder<Biome> getUncachedNoiseBiome(int x, int y, int z) {
-		return level.getUncachedNoiseBiome(x, y, z);
+	public Holder<Biome> getUncachedBiome(int x, int y, int z) {
+		return level.getUncachedBiome(x, y, z);
 	}
 
 	@Override
 	public FeatureFlagSet enabledFeatures() {
 		return level.enabledFeatures();
-	}
-
-	@Override
-	public String gatherChunkSourceStats() {
-		return level.gatherChunkSourceStats();
 	}
 
 	@Override

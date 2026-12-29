@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.client.model.loading.v1.SimpleUnbakedExtraModel;
 import net.harou.schematiccannon.SchematicCannon;
 import net.harou.schematiccannon.cannon.LaunchedItem;
 import net.harou.schematiccannon.cannon.SchematicannonBlockEntity;
+import net.harou.schematiccannon.util.BlockHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.SubmitNodeCollector;
@@ -128,9 +129,8 @@ public class SchematicannonRenderer
 		if (launched instanceof LaunchedItem.ForBlockState forBlockState && forBlockState.fluid) {
 			// The bucket of the fluid: fluids have no block model, and a waterlogged block's would show the block
 			ItemStackRenderState item = new ItemStackRenderState();
-			itemModelResolver.updateForTopItem(item, new ItemStack(forBlockState.state.getFluidState()
-				.getType()
-				.getBucket()), ItemDisplayContext.GROUND, blockEntity.getLevel(), null, 0);
+			ItemStack bucket = new ItemStack(BlockHelper.getBucket(forBlockState.state.getFluidState()));
+			itemModelResolver.updateForTopItem(item, bucket, ItemDisplayContext.GROUND, blockEntity.getLevel(), null, 0);
 			state.flyingItems.add(new FlyingItem(blockLocation, progress, null, item));
 		} else if (launched instanceof LaunchedItem.ForBlockState forBlockState) {
 			BlockModelRenderState block = new BlockModelRenderState();

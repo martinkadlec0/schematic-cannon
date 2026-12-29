@@ -19,7 +19,7 @@ class UnknownSchematicSource implements SchematicSource {
 
 	@Override
 	public StructureTemplate load(ServerLevel level, ItemStack stack) {
-		return new StructureTemplate();
+		return StructureTemplate.EMPTY;
 	}
 
 	@Override

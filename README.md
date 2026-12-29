@@ -4,7 +4,7 @@ A Minecraft Fabric mod for copying builds: save a structure as a schematic, prev
 Schematicannon build it block by block from the materials in its chests.
 
 It is ported with the help of AI from the schematics of [Create](https://github.com/Creators-of-Create/Create) and [Create-Fabric](https://github.com/Fabricators-of-Create/Create) (MIT License), as a standalone mod without the
-rest of Create and updated to Minecraft 26.3+. Schematic files from Create work as they are.
+rest of Create and updated to Minecraft 26.4. Schematic files from Create work as they are.
 
 Note that Create's visual assets (unlike code) are under "All rights reserved license" and so they were replaced with AI generated alternatives.
 
@@ -57,8 +57,8 @@ Note that Create's visual assets (unlike code) are under "All rights reserved li
 
 ## Requirements
 
-- Minecraft 26.3+
-- Fabric Loader
+- Minecraft 26.4 or 26.4.1
+- Fabric Loader 0.20.0+
 - Fabric API
 - Mod Menu (optional, for the config screen)
 

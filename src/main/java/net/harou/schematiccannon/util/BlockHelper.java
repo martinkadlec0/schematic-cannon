@@ -11,15 +11,15 @@ import net.harou.schematiccannon.foundation.SyncedBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
-import net.minecraft.util.Mth;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.AbstractBedBlock;
@@ -61,6 +61,7 @@ import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 
 public class BlockHelper {
 
@@ -308,6 +309,15 @@ public class BlockHelper {
 	}
 
 	/**
+	 * The bucket the fluid is placed from, air for a fluid without one.
+	 */
+	public static Item getBucket(FluidState fluid) {
+		return BuiltInRegistries.ITEM.getValue(fluid.getType()
+			.getBucket()
+			.identifier());
+	}
+
+	/**
 	 * A water or lava source, or a bubble column (water without an item of its own), placed from a bucket once all
 	 * blocks are there. Flowing fluid is never placed: it comes from the sources.
 	 */
@@ -389,7 +399,7 @@ public class BlockHelper {
 	 * Whether every chunk the box covers is loaded, e.g. before a check that could otherwise load or generate chunks.
 	 */
 	public static boolean isLoaded(Level world, BoundingBox box) {
-		int y = Mth.clamp(box.minY(), world.getMinY(), world.getMaxY());
+		int y = Math.clamp(box.minY(), world.getMinY(), world.getMaxY());
 		for (int x = SectionPos.blockToSectionCoord(box.minX()); x <= SectionPos.blockToSectionCoord(box.maxX()); x++)
 			for (int z = SectionPos.blockToSectionCoord(box.minZ()); z <= SectionPos.blockToSectionCoord(box.maxZ()); z++)
 				if (!world.isLoaded(new BlockPos(SectionPos.sectionToBlockCoord(x), y, SectionPos.sectionToBlockCoord(z))))
@@ -422,7 +432,7 @@ public class BlockHelper {
 	private static boolean evaporates(Level world, BlockState state, BlockPos target) {
 		if (!world.environmentAttributes()
 			.getValue(EnvironmentAttributes.WATER_EVAPORATES, target) || !state.getFluidState()
-				.is(FluidTags.WATER))
+				.is(Fluids.WATER))
 			return false;
 		world.playSound(null, target, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 0.5F,
 			2.6F + (world.getRandom().nextFloat() - world.getRandom().nextFloat()) * 0.8F);

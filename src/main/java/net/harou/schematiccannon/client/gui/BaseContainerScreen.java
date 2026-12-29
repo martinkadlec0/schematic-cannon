@@ -35,6 +35,8 @@ public abstract class BaseContainerScreen<T extends AbstractContainerMenu> exten
 		super.init();
 		leftPos += windowXOffset;
 		topPos += windowYOffset;
+		// Vanilla placed the slots before the window was moved
+		updateSlotWidgets();
 	}
 
 	@Override
@@ -51,18 +53,18 @@ public abstract class BaseContainerScreen<T extends AbstractContainerMenu> exten
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTicks);
-		renderForeground(graphics, mouseX, mouseY, partialTicks);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		super.extractRenderState(graphics);
+		renderForeground(graphics);
 	}
 
 	@Override
-	protected void extractLabels(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+	protected void extractLabels(GuiGraphicsExtractor graphics) {
 		// Titles are drawn by the screens themselves
 	}
 
-	protected void renderForeground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		BaseScreen.renderWidgetTooltips(graphics, children(), mouseX, mouseY);
+	protected void renderForeground(GuiGraphicsExtractor graphics) {
+		BaseScreen.renderWidgetTooltips(graphics, children());
 	}
 
 	public int getLeftOfCentered(int textureWidth) {

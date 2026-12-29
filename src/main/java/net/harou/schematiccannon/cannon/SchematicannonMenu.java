@@ -22,11 +22,11 @@ public class SchematicannonMenu extends BlockEntityMenu<SchematicannonBlockEntit
 	@Override
 	protected void addSlots() {
 		SchematicannonInventory inventory = contentHolder.inventory;
-		addSlot(new FilteredSlot(inventory, SchematicannonInventory.SCHEMATIC_INPUT, 15, 65));
-		addSlot(new FilteredSlot(inventory, SchematicannonInventory.SCHEMATIC_OUTPUT, 171, 65));
-		addSlot(new FilteredSlot(inventory, SchematicannonInventory.BOOK_INPUT, 134, 19));
-		addSlot(new FilteredSlot(inventory, SchematicannonInventory.BOOK_OUTPUT, 174, 19));
-		addSlot(new FilteredSlot(inventory, SchematicannonInventory.GUNPOWDER, 15, 19));
+		addSlot(new FilteredSlot(inventory, SchematicannonInventory.SCHEMATIC_INPUT, 15, 65, Slot.Section.INPUT));
+		addSlot(new FilteredSlot(inventory, SchematicannonInventory.SCHEMATIC_OUTPUT, 171, 65, Slot.Section.RESULT));
+		addSlot(new FilteredSlot(inventory, SchematicannonInventory.BOOK_INPUT, 134, 19, Slot.Section.SECOND_INPUT));
+		addSlot(new FilteredSlot(inventory, SchematicannonInventory.BOOK_OUTPUT, 174, 19, Slot.Section.RESULT));
+		addSlot(new FilteredSlot(inventory, SchematicannonInventory.GUNPOWDER, 15, 19, Slot.Section.FUEL));
 
 		addStandardInventorySlots(playerInventory, 37, 161);
 	}

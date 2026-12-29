@@ -113,8 +113,8 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 	}
 
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		super.extractBackground(graphics, mouseX, mouseY, partialTicks);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 		int invX = getLeftOfCentered(GuiTextures.PLAYER_INVENTORY.getWidth());
 		int invY = topPos + background.getHeight() + 4;
 		renderPlayerInventory(graphics, invX, invY);
@@ -142,7 +142,8 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 		renderScaledItem(graphics, renderedItem, x + background.getWidth(), y + background.getHeight() - 40, 3);
 
 		GuiTextures.SCHEMATIC_TABLE_PROGRESS.renderPartial(graphics, x + 70, y + 59,
-			Mth.lerp(partialTicks, lastChasingProgress, chasingProgress));
+			Mth.lerp(graphics.deltaTracker()
+				.getGameTimeDeltaPartialTick(false), lastChasingProgress, chasingProgress));
 	}
 
 	@Override
@@ -166,7 +167,7 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 			String uploadingSchematic = menu.contentHolder.uploadingSchematic;
 			schematicsLabel.text = uploadingSchematic == null ? null : Component.literal(uploadingSchematic);
 			if (schematicsArea != null)
-				schematicsArea.visible = false;
+				schematicsArea.setVisible(false);
 
 		} else {
 			chasingProgress = lastChasingProgress = 0;
@@ -177,7 +178,7 @@ public class SchematicTableScreen extends BaseContainerScreen<SchematicTableMenu
 			schematicsLabel.colored(-1);
 			if (schematicsArea != null) {
 				schematicsArea.writingTo(schematicsLabel);
-				schematicsArea.visible = true;
+				schematicsArea.setVisible(true);
 			}
 		}
 	}

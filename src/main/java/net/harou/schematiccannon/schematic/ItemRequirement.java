@@ -137,9 +137,7 @@ public class ItemRequirement {
 	 * waterlogged block (see {@link BlockHelper#isFluidSource} and {@link BlockHelper#isWaterlogged}).
 	 */
 	public static ItemRequirement ofFluid(BlockState state) {
-		Item bucket = state.getFluidState()
-			.getType()
-			.getBucket();
+		Item bucket = BlockHelper.getBucket(state.getFluidState());
 		return bucket == Items.AIR ? INVALID : new ItemRequirement(bucket);
 	}
 

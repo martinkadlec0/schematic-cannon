@@ -14,7 +14,7 @@ public class Indicator extends BaseWidget {
 	}
 
 	@Override
-	protected void doRender(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void doRender(GuiGraphicsExtractor graphics) {
 		GuiTextures toDraw = switch (state) {
 		case OFF -> GuiTextures.INDICATOR;
 		case RED -> GuiTextures.INDICATOR_RED;

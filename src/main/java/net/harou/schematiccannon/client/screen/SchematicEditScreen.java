@@ -17,7 +17,6 @@ import net.harou.schematiccannon.client.gui.widget.FilteredEditBox;
 import net.harou.schematiccannon.schematic.SchematicPlacement;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -143,7 +142,7 @@ public class SchematicEditScreen extends BaseScreen {
 	}
 
 	@Override
-	protected void renderWindow(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void renderWindow(GuiGraphicsExtractor graphics) {
 		int x = guiLeft;
 		int y = guiTop;
 
@@ -165,9 +164,9 @@ public class SchematicEditScreen extends BaseScreen {
 			return;
 		// An empty field keeps the previous coordinate
 		int limit = Level.MAX_LEVEL_SIZE;
-		BlockPos newLocation = new BlockPos(Mth.clamp(parseOr(xInput, anchor.getX()), -limit, limit),
-			Mth.clamp(parseOr(yInput, anchor.getY()), minecraft.level.getMinY(), minecraft.level.getMaxY()),
-			Mth.clamp(parseOr(zInput, anchor.getZ()), -limit, limit));
+		BlockPos newLocation = new BlockPos(Math.clamp(parseOr(xInput, anchor.getX()), -limit, limit),
+			Math.clamp(parseOr(yInput, anchor.getY()), minecraft.level.getMinY(), minecraft.level.getMaxY()),
+			Math.clamp(parseOr(zInput, anchor.getZ()), -limit, limit));
 
 		StructurePlaceSettings settings = new StructurePlaceSettings();
 		settings.setRotation(Rotation.values()[rotationArea.getState()]);

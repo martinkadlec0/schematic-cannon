@@ -26,16 +26,6 @@ public class VertexRecorder implements VertexConsumer {
 	private int vertexCount;
 	private int f;
 	private int i;
-	private float offsetX, offsetY, offsetZ;
-
-	/**
-	 * Moves the vertices recorded from now on, e.g. ones a renderer writes somewhere else than they belong.
-	 */
-	public void setOffset(float x, float y, float z) {
-		offsetX = x;
-		offsetY = y;
-		offsetZ = z;
-	}
 
 	@Override
 	public VertexConsumer addVertex(float x, float y, float z) {
@@ -46,9 +36,9 @@ public class VertexRecorder implements VertexConsumer {
 			floats = Arrays.copyOf(floats, floats.length * 2);
 			ints = Arrays.copyOf(ints, ints.length * 2);
 		}
-		floats[f] = x + offsetX;
-		floats[f + 1] = y + offsetY;
-		floats[f + 2] = z + offsetZ;
+		floats[f] = x;
+		floats[f + 1] = y;
+		floats[f + 2] = z;
 		floats[f + 3] = 0;
 		floats[f + 4] = 0;
 		floats[f + 5] = 0;

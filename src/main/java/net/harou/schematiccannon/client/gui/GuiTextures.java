@@ -2,7 +2,7 @@ package net.harou.schematiccannon.client.gui;
 
 import net.harou.schematiccannon.SchematicCannon;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
 public enum GuiTextures {
@@ -61,14 +61,14 @@ public enum GuiTextures {
 	}
 
 	public void render(GuiGraphicsExtractor graphics, int x, int y) {
-		graphics.blit(RenderPipelines.GUI_TEXTURED, location, x, y, startX, startY, width, height, textureSize, textureSize);
+		graphics.blit(GuiPipeline.TEXTURED, location, x, y, startX, startY, width, height, textureSize, textureSize);
 	}
 
 	/**
 	 * Renders the left part of the texture, used for progress bars.
 	 */
 	public void renderPartial(GuiGraphicsExtractor graphics, int x, int y, float progress) {
-		graphics.blit(RenderPipelines.GUI_TEXTURED, location, x, y, startX, startY, (int) (width * progress), height,
+		graphics.blit(GuiPipeline.TEXTURED, location, x, y, startX, startY, (int) (width * progress), height,
 			textureSize, textureSize);
 	}
 
@@ -76,7 +76,7 @@ public enum GuiTextures {
 	 * Stretches the texture region over the given size and tints it (ARGB).
 	 */
 	public void renderStretched(GuiGraphicsExtractor graphics, int x, int y, int w, int h, int color) {
-		graphics.blit(RenderPipelines.GUI_TEXTURED, location, x, y, startX, startY, w, h, width, height, textureSize,
+		graphics.blit(GuiPipeline.TEXTURED, location, x, y, startX, startY, w, h, width, height, textureSize,
 			textureSize, color);
 	}
 

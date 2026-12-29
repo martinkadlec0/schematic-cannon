@@ -32,11 +32,11 @@ public abstract class BaseWidget extends AbstractWidget {
 	}
 
 	@Override
-	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
-		doRender(graphics, mouseX, mouseY, partialTicks);
+	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics) {
+		doRender(graphics);
 	}
 
-	protected void doRender(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void doRender(GuiGraphicsExtractor graphics) {
 	}
 
 	@Override

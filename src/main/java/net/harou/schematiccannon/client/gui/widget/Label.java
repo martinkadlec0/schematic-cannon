@@ -32,7 +32,7 @@ public class Label extends BaseWidget {
 	}
 
 	@Override
-	protected void doRender(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTicks) {
+	protected void doRender(GuiGraphicsExtractor graphics) {
 		if (text == null || text.getString()
 			.isEmpty())
 			return;

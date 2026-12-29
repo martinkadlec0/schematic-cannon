@@ -41,8 +41,8 @@ public class SchematicTableMenu extends BlockEntityMenu<SchematicTableBlockEntit
 
 	@Override
 	protected void addSlots() {
-		addSlot(new FilteredSlot(contentHolder.inventory, 0, 21, 59));
-		addSlot(new FilteredSlot(contentHolder.inventory, 1, 166, 59));
+		addSlot(new FilteredSlot(contentHolder.inventory, 0, 21, 59, Slot.Section.INPUT));
+		addSlot(new FilteredSlot(contentHolder.inventory, 1, 166, 59, Slot.Section.RESULT));
 
 		addStandardInventorySlots(playerInventory, 38, 107);
 	}

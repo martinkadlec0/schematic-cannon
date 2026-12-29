@@ -9,7 +9,7 @@ import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
@@ -20,7 +20,6 @@ import net.harou.schematiccannon.client.gui.ItemDescriptions;
 import net.harou.schematiccannon.client.gui.TooltipHelper;
 import net.harou.schematiccannon.client.outline.Outliner;
 import net.harou.schematiccannon.client.render.ModBufferSource;
-import net.harou.schematiccannon.client.render.PreviewRenderTypes;
 import net.harou.schematiccannon.client.render.SchematicMeshRenderer;
 import net.harou.schematiccannon.client.screen.SchematicEditScreen;
 import net.harou.schematiccannon.client.screen.SchematicTableScreen;
@@ -35,6 +34,9 @@ import net.harou.schematiccannon.registry.ModMenuTypes;
 import net.harou.schematiccannon.schematic.source.SchematicSources;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.core.WritableRegistry;
+import net.minecraft.client.core.registries.BuiltInClientRegistries;
+import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.server.packs.PackType;
@@ -52,7 +54,6 @@ public class SchematicCannonClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		// Have to be registered while the mod is initialized
 		SchematicMeshRenderer.register();
-		PreviewRenderTypes.init();
 		ModKeys.register();
 		ItemDescriptions.register();
 		// Tooltips are built from the components, so the lines hang on the marker every schematic item has; the
@@ -61,9 +62,13 @@ public class SchematicCannonClient implements ClientModInitializer {
 			marker -> (context, tooltip, flag, components) -> SchematicSources.get(components)
 				.addToTooltip(components, line -> TooltipHelper.wrap(line, tooltip)));
 
-		MenuScreens.register(ModMenuTypes.SCHEMATICANNON, SchematicannonScreen::new);
-		MenuScreens.register(ModMenuTypes.SCHEMATIC_TABLE, SchematicTableScreen::new);
-		BlockEntityRenderers.register(ModBlockEntityTypes.SCHEMATICANNON, SchematicannonRenderer::new);
+		WritableRegistry<MenuScreens.ScreenConstructor<?, ?>> menuScreens =
+			(WritableRegistry<MenuScreens.ScreenConstructor<?, ?>>) BuiltInClientRegistries.MENU_SCREEN;
+		MenuScreens.register(menuScreens, ModMenuTypes.SCHEMATICANNON, SchematicannonScreen::new);
+		MenuScreens.register(menuScreens, ModMenuTypes.SCHEMATIC_TABLE, SchematicTableScreen::new);
+		BlockEntityRenderers.register(
+			(WritableRegistry<BlockEntityRendererProvider<?, ?>>) BuiltInClientRegistries.BLOCK_ENTITY_RENDERER,
+			ModBlockEntityTypes.SCHEMATICANNON, SchematicannonRenderer::new);
 		ModelLoadingPlugin.register(SchematicannonRenderer::registerModels);
 
 		ClientPlayNetworking.registerGlobalReceiver(ConfigSyncPacket.TYPE, (packet, context) -> packet.apply());
@@ -121,13 +126,13 @@ public class SchematicCannonClient implements ClientModInitializer {
 			.tickOutlines();
 	}
 
-	private static void onRenderSchematic(LevelRenderContext context) {
+	private static void onRenderSchematic(LevelSubmitContext context) {
 		CameraRenderState cameraState = context.levelState().cameraRenderState;
 		SCHEMATIC_HANDLER.renderSchematic(context.poseStack(), context.submitNodeCollector(), cameraState, cameraState.pos,
 			context.levelState().worldPartialTicks);
 	}
 
-	private static void onRenderOverlays(LevelRenderContext context) {
+	private static void onRenderOverlays(LevelSubmitContext context) {
 		PoseStack ms = context.poseStack();
 		ModBufferSource buffer = ModBufferSource.getInstance();
 		buffer.begin();

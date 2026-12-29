@@ -92,7 +92,7 @@ public class SelectionScrollInput extends BaseWidget {
 			if (!soundPlayed)
 				Minecraft.getInstance()
 					.getSoundManager()
-					.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HAT.value(),
+					.play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_HAT,
 						1.5f + 0.1f * state / Math.max(1, max), 0.125f));
 			soundPlayed = true;
 			onChanged();

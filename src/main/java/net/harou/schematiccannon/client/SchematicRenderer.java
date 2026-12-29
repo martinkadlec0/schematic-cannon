@@ -10,16 +10,18 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
+import org.joml.Vector3fc;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import net.harou.schematiccannon.SchematicCannon;
 import net.harou.schematiccannon.client.render.PreviewRenderTypes;
 import net.harou.schematiccannon.client.render.SchematicMesh;
-import net.harou.schematiccannon.client.render.VertexRecorder;
 import net.harou.schematiccannon.schematic.level.SchematicLevel;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.BlockQuadOutput;
@@ -31,7 +33,10 @@ import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.CardinalLighting;
@@ -190,10 +195,10 @@ public class SchematicRenderer implements AutoCloseable {
 		ModelBlockRenderer blockRenderer = new ModelBlockRenderer(ambientOcclusion, true, mc.getBlockColors());
 		FluidRenderer fluidRenderer = new FluidRenderer(mc.getModelManager()
 			.getFluidStateModelSet());
-		BlockQuadOutput output = (x, y, z, quad, instance) -> getMesh(quad.materialInfo()
-			.layer(), 0, 0, 0).putBlockBakedQuad(x, y, z, quad, instance);
-		BlockQuadOutput solidOutput = (x, y, z, quad, instance) -> getMesh(ChunkSectionLayer.SOLID, 0, 0, 0)
-			.putBlockBakedQuad(x, y, z, quad, instance);
+		BlockQuadOutput output = (x, y, z, quad, instance) -> putBlockQuad(getMesh(quad.materialInfo()
+			.layer()), x, y, z, quad, instance);
+		BlockQuadOutput solidOutput =
+			(x, y, z, quad, instance) -> putBlockQuad(getMesh(ChunkSectionLayer.SOLID), x, y, z, quad, instance);
 		tintedAt.set(localToWorld.get());
 		movedTo.set(tintedAt);
 		BlockAndTintGetter level = new RenderLevel(schematic, mc.level, new Matrix4f(tintedAt), anchor, tints);
@@ -205,13 +210,13 @@ public class SchematicRenderer implements AutoCloseable {
 			bounds.maxY(), bounds.maxZ())) {
 			BlockPos pos = mutableBlockPos.setWithOffset(localPos, anchor);
 			BlockState state = schematic.getBlockState(pos);
-			// Water and lava, also of waterlogged blocks; vanilla writes them at the position within the chunk section
+			// Water and lava, also of waterlogged blocks; vanilla passes the position within the chunk section, which
+			// is not where the block is in the schematic
 			FluidState fluid = state.getFluidState();
-			if (!fluid.isEmpty()) {
-				float dx = localPos.getX() - (pos.getX() & 15), dy = localPos.getY() - (pos.getY() & 15),
-					dz = localPos.getZ() - (pos.getZ() & 15);
-				fluidRenderer.tesselate(level, pos, layer -> getMesh(layer, dx, dy, dz), state, fluid);
-			}
+			if (!fluid.isEmpty())
+				fluidRenderer.tesselate(level, pos, (layer, x, y, z, quad, tint, brightness, light) -> putFluidQuad(
+					getMesh(layer), localPos.getX(), localPos.getY(), localPos.getZ(), quad, tint, brightness, light), state,
+					fluid);
 			if (state.getRenderShape() != RenderShape.MODEL)
 				continue;
 			blockRenderer.tesselateBlock(ModelBlockRenderer.forceOpaque(cutoutLeaves, state) ? solidOutput : output,
@@ -221,17 +226,50 @@ public class SchematicRenderer implements AutoCloseable {
 	}
 
 	/**
-	 * Where the layer's vertices are written, which are moved by the offset.
+	 * Where the layer's vertices are written.
 	 */
-	private VertexConsumer getMesh(ChunkSectionLayer layer, float dx, float dy, float dz) {
-		VertexRecorder vertices = meshes.computeIfAbsent(layer, $ -> new SchematicMesh(switch (layer) {
+	private VertexConsumer getMesh(ChunkSectionLayer layer) {
+		return meshes.computeIfAbsent(layer, $ -> new SchematicMesh(switch (layer) {
 			case SOLID -> RenderTypes.solidMovingBlock();
 			case CUTOUT -> RenderTypes.cutoutMovingBlock();
 			case TRANSLUCENT -> PreviewRenderTypes.translucent();
 		}))
 			.vertices();
-		vertices.setOffset(dx, dy, dz);
-		return vertices;
+	}
+
+	/**
+	 * Writes a quad of the block model at the position, with the tint and shading the block renderer worked out: what
+	 * {@link VertexConsumer#putBakedQuad} does for a pose.
+	 */
+	private static void putBlockQuad(VertexConsumer mesh, float x, float y, float z, BakedQuad quad,
+		QuadInstance instance) {
+		int lightEmission = quad.materialInfo()
+			.lightEmission();
+		for (int vertex = 0; vertex < 4; vertex++)
+			putVertex(mesh, x, y, z, quad, vertex, ARGB.scaleRGB(instance.getColor(), instance.getBrightness(vertex)),
+				instance.overlayCoords(), instance.getLightCoordsWithEmission(vertex, lightEmission));
+	}
+
+	/**
+	 * Writes a quad of the fluid in the block at the position. These quads have no material.
+	 *
+	 * @param brightness the shading of the face, from 0 to 255
+	 */
+	private static void putFluidQuad(VertexConsumer mesh, float x, float y, float z, BakedQuad quad, int tint,
+		int brightness, int light) {
+		int color = ARGB.scaleRGB(tint, brightness);
+		for (int vertex = 0; vertex < 4; vertex++)
+			putVertex(mesh, x, y, z, quad, vertex, color, OverlayTexture.NO_OVERLAY, light);
+	}
+
+	private static void putVertex(VertexConsumer mesh, float x, float y, float z, BakedQuad quad, int vertex, int color,
+		int overlay, int light) {
+		Vector3fc position = quad.position(vertex);
+		long uv = quad.packedUV(vertex);
+		Vector3fc normal = quad.direction()
+			.getUnitVec3f();
+		mesh.addVertex(position.x() + x, position.y() + y, position.z() + z, color, UVPair.unpackU(uv),
+			UVPair.unpackV(uv), overlay, light, normal.x(), normal.y(), normal.z());
 	}
 
 	/**

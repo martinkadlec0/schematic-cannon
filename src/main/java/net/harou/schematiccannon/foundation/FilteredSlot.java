@@ -9,8 +9,8 @@ import net.minecraft.world.item.ItemStack;
  */
 public class FilteredSlot extends Slot {
 
-	public FilteredSlot(Container container, int slot, int x, int y) {
-		super(container, slot, x, y);
+	public FilteredSlot(Container container, int slot, int x, int y, Section section) {
+		super(container, slot, x, y, section);
 	}
 
 	@Override
